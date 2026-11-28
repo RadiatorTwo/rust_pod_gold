@@ -1809,6 +1809,7 @@ version = "0.1.0"
 dependencies = [
  "recomp",
  "win32",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

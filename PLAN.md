@@ -30,8 +30,15 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## 4. Port
 
-- [ ] setup from the CD or a CD image (`required`, `video_marker`)
-- [ ] high resolution, widescreen, settings
+- [x] setup from the CD or a CD image: an image (.cue/.bin, .iso...) in game_files or next to
+  the program, a copied CD or installed game: `setup` copies DATA (`required`, the videos are
+  in DATA\BINARY\VIDEO) and WPOD3DFX.EXE into game_files/POD; Ubi.ini is written with the
+  system's language (English, French, Spanish, German, Italian; else English); the cue sheet
+  stays where it is (cdaudio finds it in game_files or next to the program)
+- [x] settings menu (F10, src/options.rs): Display (fullscreen, resolution, VSync, Max FPS 30..90,
+  anti-aliasing, texture filter, frame rate display), Game (language: the system's or one of
+  the five on the CD, written into Ubi.ini at every start)
+- [ ] widescreen
 - [ ] gamepad
 - [ ] release (tag `v*`)
 
@@ -49,6 +56,20 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   SetEventNotification, WATCH per thread)
 
 ## Learned
+
+- The cars were white: POD downloads their textures, then calls grSstWinOpen again and draws
+  with them. The Voodoo keeps its TMU memory through grSstWinClose/grSstWinOpen; glide.rs
+  dropped it with the old screen. Now the textures and the palette go over to the new one
+  (`Tmu`).
+- The intro "wobbled" after ~49 s: Indeo 4 B-frame groups come as I+P1 B B P2 B B ... Pn B B
+  NULL and are shown I B B P1 B B P2 ... Pn. FFmpeg (and our port of it) showed each P at once
+  and P1 at the NULL, so every third picture jumped ahead and back. The `indeo` crate now
+  holds each P back until the B-frames after it are shown. game_videos.rs compares with
+  FFmpeg's pictures put into that order (`ffmpeg_order`).
+- What the game opens (TRACE_API, menu to race): only files below DATA (BINARY, RECORDS), the
+  Ubi.ini and IR41_32.DLL's name. It also tries pod2_0\pod2_02.exe and terrain.det and goes on
+  without them. The first start without Ubi.ini's PlayIntroAtStart plays the intro (as the
+  original does after its installer).
 
 - The CD holds every version loose (WPOD3DFX.EXE: Glide without MMX; PODX3DFX.EXE: Glide with
   MMX; PODFXM64.EXE: Glide with the Maxi Sound 64's MIDI). The port uses WPOD3DFX.EXE. The

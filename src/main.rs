@@ -7,8 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod hooks;
-
-use std::time::Duration;
+mod options;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
@@ -42,8 +41,10 @@ static ID: Identity = Identity {
     // the EXE does not import advapi32: no registry
     registry_key: r"HKEY_LOCAL_MACHINE\Software\Ubi Soft\POD",
     registry_seed: &[],
-    // files and folders next to the EXE without which the game cannot start
-    required: &[],
+    // files and folders next to the EXE without which the game cannot start: DATA holds
+    // everything the game opens (Binary: tracks, cars, sounds, videos; Records: best times).
+    // The other EXEs, DirectX, the installer and the drivers on the CD are not needed.
+    required: &["DATA"],
     // other files kept in the game folder (saves, the game's own settings)
     game_files: &[],
     // a file in the CD's video folder, if the game has videos there
@@ -80,6 +81,10 @@ impl Game for MyGame {
         hooks::all()
     }
 
+    fn options(&self) -> Vec<win32::platform::options::Page> {
+        options::pages()
+    }
+
     fn glide(&self) -> Option<&'static dyn win32::GlideExt> {
         Some(&PACING)
     }
@@ -94,15 +99,20 @@ impl Game for MyGame {
 /// when it is missing. The game reads its folder (followed directly by "data\loader.exe", so
 /// with a backslash at the end), the language and the installation type: the number of the
 /// CONFIG in INSTDATA\UBI.INS (33: "3Dfx : Large installation", everything on the hard disk).
+/// The language is set at every start (the menu's choice, `options::language`); the game reads
+/// it only at its start.
 fn write_ubi_ini() {
     let path = win32::platform::host_path(r"C:\WINDOWS\UbiSoft\Ubi.ini");
-    if path.exists() {
+    let old = std::fs::read_to_string(&path).unwrap_or_else(|_| {
+        format!(
+            "[POD2_0]\r\nDirectory={}\\r\nLanguage=\r\nConfiguration=33\r\n",
+            ID.install_dir
+        )
+    });
+    let text = with_value(&old, "Language", options::language());
+    if text == old && path.exists() {
         return;
     }
-    let text = format!(
-        "[POD2_0]\r\nDirectory={}\\\r\nLanguage=German\r\nConfiguration=33\r\n",
-        ID.install_dir
-    );
     let written = path
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
@@ -112,25 +122,49 @@ fn write_ubi_ini() {
     }
 }
 
+/// An .ini file's text with `key=value` in its first section (replaced, or added after the
+/// section's first line).
+fn with_value(text: &str, key: &str, value: &str) -> String {
+    let line = format!("{key}={value}");
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let is_key = |l: &str| {
+        l.split_once('=')
+            .is_some_and(|(k, _)| k.trim().eq_ignore_ascii_case(key))
+    };
+    match lines.iter().position(|l| is_key(l)) {
+        Some(k) => lines[k] = line,
+        None => lines.insert(1.min(lines.len()), line),
+    }
+    let mut out = lines.join("\r\n");
+    out.push_str("\r\n");
+    out
+}
+
 /// The frame pace. The game swaps without waiting for the display (grBufferSwap(0)) and takes
 /// at least 700/65 ms per frame as its time step (0x4b0554): above ~93 pictures a second the
 /// race ran faster than real time (at 1000 fps, ten times: the race clock, the cars). The
-/// pictures keep to the display's refreshes, one every n refreshes, at least 11 ms apart.
+/// menu's frame rate limit is at most 90. With vsync the pictures keep to the display's
+/// refreshes, one every n refreshes; without, they come at the limit.
 struct Pacing(win32::platform::tween::Pacer);
 
 static PACING: Pacing = Pacing(win32::platform::tween::Pacer::new());
 
-/// The shortest time between two pictures (90 a second).
-const MIN_PERIOD: Duration = Duration::from_millis(11);
-
 impl win32::GlideExt for Pacing {
     fn before_shown(&self) {
+        let min = options::min_period();
+        if !options::vsync() {
+            win32::platform::gl::set_vsync(false);
+            return self.0.pace(min);
+        }
+        win32::platform::gl::set_vsync(true);
         let refresh = win32::platform::window::vblank();
         let period = match refresh {
+            // the fewest refreshes not shorter than the limit's period (a little shorter is
+            // fine: 60 fps on a 60.01 Hz display)
             Some((_, every)) if !every.is_zero() => {
-                every * MIN_PERIOD.div_duration_f64(every).ceil() as u32
+                every * (min.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32
             }
-            _ => Duration::from_secs(1) / 60,
+            _ => min,
         };
         self.0.pace_on(period, refresh);
     }
