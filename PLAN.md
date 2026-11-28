@@ -38,6 +38,12 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 - [x] settings menu (F10, src/options.rs): Display (fullscreen, resolution, VSync, Max FPS 30..360 or Unlimited,
   anti-aliasing, texture filter, frame rate display), Game (language: the system's or one of
   the five on the CD, written into Ubi.ini at every start)
+- [x] frame rate (src/frames.rs, src/pictures.rs, recomp_kit GUIDE 8b): in a race the logic
+  runs at 90 frames a second (steps of 722/723 units), fewer when the pictures are fewer (Max
+  FPS or vsync below 90: a picture each frame, at least 20); pictures in between draw the HUD,
+  swap, clear and the scene again, the static data put back, the cars' drawn groups and the
+  camera a frame late between the last two frames. Measured (picture log): even steps at 60,
+  144, 240 and unlimited (~500 fps); computer cars drive, pause and resume work
 - [ ] widescreen
 - [x] gamepad (src/pad.rs): winmm joysticks from the pads (framework); POD's "Wheel" (Options,
   Controls, the steering wheel) steers with the left stick and takes RT as gas, LT as brake,
@@ -109,12 +115,24 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   vanished once the car was in a curve. glide.rs now prefers the vertex's oow (the TMU's only
   when the vertex's is 0, as Recoil leaves it). Also in recomp_kit.
 - The game swaps with grBufferSwap(0) and its time step is at least 700/65 ms (0x4b0554):
-  above ~93 fps the race ran too fast (the car drove off, the race clock 10x). The hook on
-  0x4b0554 gives the real time since the last frame (whole ms, the rest carried, at least
-  1 ms): the race clock keeps to real time at 90, 144, vsync and unlimited (~870 fps
-  measured). Steps of 0 stopped the logo video (its wait loop calls 0x4b0554 ~30000 times a
-  second). The pictures are paced by the framework's `frame_limit` (F10: VSync, Max FPS), at
-  most 1000 a second.
+  above ~93 fps the race ran too fast. Giving it the real time instead (whole ms, at least
+  1 ms) kept the race clock right but broke the physics (fixed point, made for steps of 700
+  and more): at unlimited (~870 fps, steps of 1 to 2 ms) the computer's cars stopped after
+  the start (measured: positions per second of the 8 cars, 0 at steps of 1, 2 and 4 ms, some
+  at 7, none at 11) and every touch did great damage (collision speeds are a distance divided
+  by the step, 0x420c0c). Never shorten the logic's frame (GUIDE 8b): the race now has a
+  fixed logic rate with pictures in between (frames.rs); the menus keep the real-time step.
+- The race loop (0x49d5e4): logic (0x49d843..0x49d953), the time step (call at 0x49d960),
+  the render lock, [0x585120] = 0: the HUD over the last picture inline (0x49dabf..0x49dbac,
+  per view), the swap 0x49cda0, the clear 0x49cd64, the scene 0x49d4a0. The logic comes before
+  the time step: pictures drawn there already have the next frame's logic in memory. What the
+  scene draws: per car the group [0x669440 + i*0xb0 + 4] (16.16 rotation at +0x48, place at
+  +0x6c, written by the logic; the physics' own values in the player's record
+  [0x669440 + i*0xb0] = 0x6656a0 + i*0x558 are not drawn from), the view 0x6699c0 + k*0xd4
+  (place +4, rotation +0x10). Found by moving each candidate in pictures only.
+- A picture swaps first and is shown a swap later: `LogicClock::frame` checks only the
+  pending swap, so a picture can be shown after the next frame is due. Its alpha then goes up
+  to 512: between the newest noted frame and the memory's (the logic has run).
 - Closing hung now and then: the shutdown (0x4a8704) takes the render lock (semaphore
   [0x69b4e4]), kills the game thread with TerminateThread and asks the sound thread to stop;
   the sound thread takes the same lock around every waveOutWrite. TerminateThread was ignored

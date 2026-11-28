@@ -6,9 +6,11 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod frames;
 mod hooks;
 mod options;
 mod pad;
+mod pictures;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
@@ -154,15 +156,16 @@ fn with_value(text: &str, key: &str, value: &str) -> String {
 }
 
 /// The frame pace (F10: VSync, Max FPS). The game swaps without waiting for the display
-/// (grBufferSwap(0)); its time step is the real time at any rate (`hooks::frame_time_step`),
-/// in whole milliseconds: at most 1000 pictures a second, or the race runs fast again.
-struct Pacing(win32::platform::tween::Pacer);
+/// (grBufferSwap(0)). In a race the logic has a fixed rate and pictures come in between
+/// (`frames.rs`); in the menus the time step is the real time in whole milliseconds
+/// (`hooks::frame_time_step`): there at most 1000 pictures a second, or they run fast again.
+struct Pacing;
 
-static PACING: Pacing = Pacing(win32::platform::tween::Pacer::new());
+static PACING: Pacing = Pacing;
 
 impl win32::GlideExt for Pacing {
     fn before_shown(&self) {
-        win32::platform::frame_limit::pace(&self.0, std::time::Duration::from_millis(1));
+        win32::platform::frame_limit::pace(&frames::PACER, std::time::Duration::from_millis(1));
     }
 }
 

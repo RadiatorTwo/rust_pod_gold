@@ -19,6 +19,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         // (FRAME_WAIT, frame_wait),
         (SHUTDOWN_AFTER_GAME_THREAD, give_back_render_lock),
         (FRAME_TIME_STEP, frame_time_step),
+        (crate::frames::SCENE, crate::frames::scene),
         (crate::pad::STEERING, crate::pad::steering),
         (crate::pad::CONTROL_NAME, crate::pad::control_name),
     ];
@@ -53,7 +54,9 @@ fn give_back_render_lock(c: &mut Cpu) {
 /// The game's time step (0x4b0554): timeGetTime's difference since the last frame in 1/65 ms
 /// into [0x6569d8], at least 700 (10.8 ms) and at most 30000, added to the game clock
 /// [0x6569dc]. Above ~93 frames a second the game went faster than real time (at 1000 fps ten
-/// times). Here the step is the time since the last frame, at least 1 ms. It stays whole
+/// times). In a race (called by its loop) the logic runs at a fixed rate with pictures in
+/// between (`frames.rs`): its physics breaks with short steps. Elsewhere (the menus, the
+/// videos) the step is the time since the last frame, at least 1 ms. It stays whole
 /// milliseconds, a multiple of 65 as timeGetTime gives them (the rest, or what a 1 ms step
 /// took too much, is carried to the next frame). A step of less than 1 ms stopped the logo
 /// video (it waits for the clock with steps of 0). Above 1000 frames a second the game would
@@ -70,7 +73,14 @@ static STEP: std::sync::Mutex<Option<(std::time::Instant, i64)>> = std::sync::Mu
 fn frame_time_step(c: &mut Cpu) {
     let m = win32::platform::mem();
     let clock = m.rd32(GAME_CLOCK.at());
+    let race = crate::frames::is_race_step(c);
     call_original(c, FRAME_TIME_STEP.at());
+    if race {
+        let step = crate::frames::race_step(c);
+        m.wr32(TIME_STEP.at(), step);
+        m.wr32(GAME_CLOCK.at(), clock.wrapping_add(step));
+        return;
+    }
     let now = std::time::Instant::now();
     let mut s = STEP.lock().unwrap();
     // the first frame keeps the game's own step (100 ms)
@@ -81,7 +91,11 @@ fn frame_time_step(c: &mut Cpu) {
     let ms = (ns / 1_000_000).clamp(1, STEP_MAX_MS);
     // a frame longer than the most: the rest dropped, as the game does; owed at most 1 ms (the
     // logo video's loop takes a step thousands of times a second)
-    let rest = if ms == STEP_MAX_MS { 0 } else { (ns - ms * 1_000_000).max(-1_000_000) };
+    let rest = if ms == STEP_MAX_MS {
+        0
+    } else {
+        (ns - ms * 1_000_000).max(-1_000_000)
+    };
     *s = Some((now, rest));
     let step = (ms * 65) as u32;
     m.wr32(TIME_STEP.at(), step);

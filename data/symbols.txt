@@ -7,7 +7,7 @@
 0x47bb00 joystick_detect  joyGetPosEx on joystick 0 and 1, up to 5 tries each
 0x47bfd4 joystick_read  joyGetPosEx into the player's controls; after 400 failures the joystick is dropped
 0x4a32f8 render_swap  grBufferSwap(0): no wait for the display
-0x4b0554 frame_time_step  timeGetTime difference * 65 into [0x6569d8] (clamped 700..30000, i.e. 10.8..461 ms), added to the game clock [0x6569dc]; also called in a wait loop by the video player (0x490448); hooked: real time, whole ms
+0x4b0554 frame_time_step  timeGetTime difference * 65 into [0x6569d8] (clamped 700..30000, i.e. 10.8..461 ms), added to the game clock [0x6569dc]; also called in a wait loop by the video player (0x490448); hooked: in a race a fixed logic rate (frames.rs), elsewhere real time in whole ms
 0x42d514 menu_frame?  once [0x69b518] (quit) is set: Sleep(5000), waiting for the main thread's TerminateThread
 0x4a0148 game_thread  the game's own thread (CreateThread at 0x4a831c, handle in [0x69b500]); the main thread only pumps messages
 0x4a8704 shutdown  takes the render lock [0x69b4e4], TerminateThread of the game thread, 0x4c0414, sound shutdown (asks the sound thread, waits)
@@ -30,3 +30,13 @@
 0x655edc joystick_input  per player 0x88: X, Y (0..255), then the buttons (dwords)
 0x655fec joystick_calibration  per player 0x34: ranges, centre (+0x10 X, +0x14 Y), quarter thresholds, present flags (+0x2c, +0x2d), buttons (+0x2f)
 0x43a41c controls_joystick_name  controls screen: the text of row eax for joystick control edx (2 Up, 3 Down from the dictionary KIBOARD, 4.. "Button n"); hooked (pad.rs: the pad's names)
+0x49d5e4 race_loop  the race: logic, time step (0x49d960), render lock, HUD inline (0x49dabf..), swap, clear, scene; hooked via the time step (frames.rs)
+0x49cda0 race_swap  grBufferSwap per display
+0x49cd64 race_clear  per display: grBufferClear
+0x49d4a0 race_scene  the cars (groups [car+4]), then per view 0x49ce04; hooked (frames.rs: pictures)
+0x41b6dc car_physics  per car and logic frame (car record 0x669440 + i*0xb0 in eax)
+0x4195c4 car_integrate  splits the step into parts of at most 0x444 units
+0x420c0c collision_speed  distance between two places divided by the step
+0x669440 cars  8 records of 0xb0: +0 the player record (0x6656a0 + i*0x558: place 16.16 at +0, rotation at +0x60), +4 the drawn group (rotation at +0x48, place at +0x6c), +0x4c place
+0x6699c0 views  per view 0xd4: camera place at +4, rotation (16.16) at +0x10
+0x4fc384 race_time  sum of the steps (1/65 ms)
