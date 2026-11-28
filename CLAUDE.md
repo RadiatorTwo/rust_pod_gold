@@ -1,0 +1,68 @@
+# CLAUDE.md — POD Gold in Rust
+
+Hand-over for future sessions. What is done and what is open: **PLAN.md** (keep it current).
+
+## Goal
+
+A native port of POD Gold (Ubi Soft, 1997) with recomp_kit: the player's own EXE recompiled to native
+code (Cranelift), Windows and DirectX in Rust (`win32` crate), playable on Windows and Linux.
+Only code is shared; players supply their own game files. **Never commit anything derived
+from the EXE** (translated code, extracted data). `game_files/` is git-ignored. Function
+boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`) are fine.
+
+## Rules
+
+- Confirm before anything outward-facing or destructive (pushing, deleting).
+- Clean Rust first, performance later.
+- The GPU is never the limit with this old game: a low frame rate is CPU side (game code,
+  our code, draw calls, driver). Measure (recomp_kit GUIDE 8a).
+- Better than the original: glitches are fixed whether or not the original has them.
+- No environment variables for what is tested by hand (cheat keys: Cargo feature
+  `cheats`, never in a release; settings: menu or registry). Replay recordings with exactly
+  the settings they were made with.
+
+## How it works
+
+- The framework, copied from recomp_kit into `crates/` (`recomp`: discovery, lifter, JIT,
+  runtime; `win32`: the Windows layer; `tools`: `rtools`). This project's own copy: change it
+  freely, with a test for the lifter (`crates/recomp/tests/`). recomp_kit's docs/GUIDE.md is
+  the way through a new port, docs/LESSONS.md the known traps. A fix that other games need
+  too: also into recomp_kit (ask the user).
+- `src/main.rs`: `Identity` (names, paths, registry key, CD) and `impl Game` (functions,
+  self-modifying code, hooks, extensions).
+- `src/hooks.rs`: game functions replaced by Rust (`call_original` runs the game's own).
+- `data/symbols.txt`: what we know about the game's functions and data, by address.
+- Switches (prefix `RUSTPODGOLD_`): `TRACE_API=1` every import call, `TRACE_MSG=1` window
+  messages, `WATCH=1` where the game is every 2 s, `SHOT=file.png` screenshots,
+  `INPUT="5000:click@320,240 8000:Enter"` scripted input, `RECORD=file.txt` records input,
+  `NO_VIDEO=1`, `WINDOW=1280x960`, `COUNT=file` calls per function.
+
+## Known facts about the game
+
+- EXE: `game_files/POD/WPOD3DFX.EXE` (Glide 2, no MMX, Watcom: sections AUTO/DGROUP). The
+  CD's content is in `game_files/POD/`, the CD image (`POD2_0.BIN`/`.CUE`, track 2 = music)
+  in `game_files/` (the kit finds the cue sheet there; without it the sound start-up fails).
+- Ubi.ini: `game_files/POD/WINDOWS/UbiSoft/Ubi.ini`, made by `write_ubi_ini` (main.rs).
+- Threads: the main thread (window, game), a sound thread (waveOut with CALLBACK_THREAD,
+  waits in GetMessageA for MM_WOM_DONE), a Glide/render thread synchronised by semaphores
+  (ReleaseSemaphore/WaitForSingleObject around grBufferSwap, 0x4a32c7).
+- 0x46f6c5.. reads Ubi.ini; 0x48ece9 asks SYSTEM.INI [Drivers32] VIDC.IV41 (Indeo 4.1; the win32
+  layer answers for the codecs it decodes, avi.rs);
+  0x4c70b0 waveOut caps check; 0x4c70e4 MCI_SYSINFO check; dialog 142 = sound driver
+  problem; 0x472404.. stores the renderer's function pointers (mov reg, imm).
+
+## How to work on it
+
+- Build: `cargo build --release --workspace` (without `--workspace` rtools stays old).
+- Run: `target/release/rust_pod_gold.exe game_files/POD/WPOD3DFX.EXE`.
+- Into a race (scripted): `RUSTPODGOLD_INPUT="6000:click@250,166 9000:click@190,70
+  12000:click@573,427 15000:click@410,436"` (main menu: single player; single race; track OK;
+  car OK). The race shows at about 15.5 s.
+- Screenshots: `RUSTPODGOLD_SHOT='shotN/s{t}.png'` into a new folder each run (shot*/ is
+  git-ignored; Claude may not delete them with a wildcard, ask the user).
+- After a fatal "call to unknown address": the function discovery missed an entry
+  (`rtools dis <exe> all`, look who names the address; see PLAN.md Learned, Watcom).
+
+## Next steps
+
+See PLAN.md.

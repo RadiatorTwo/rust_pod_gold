@@ -1,0 +1,93 @@
+# PLAN — POD Gold
+
+The way through: recomp_kit's docs/GUIDE.md. Tick off what is done, note what was learned.
+Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
+
+## 1. Start
+
+- [x] EXE's SHA-256 in `VERSIONS`, `Identity` filled in (title, exe, folder, registry key)
+- [x] functions found (`rtools missing <exe>` runs; or a Ghidra export in data/functions.json)
+- [x] every instruction supported (`rtools missing` lists none; new ones go into recomp with a test)
+- [x] imports listed (`rtools imports <exe>`); the missing ones noted at start
+
+## 2. Window and menu
+
+- [x] the game opens its window (missing imports implemented in win32, or in this crate)
+- [x] the main menu shows (`RUSTPODGOLD_SHOT`)
+- [x] the menu answers to the mouse and the keyboard (`RUSTPODGOLD_INPUT`)
+
+## 3. Playing
+
+- [x] the first level starts and plays: a single race starts (main menu 250,166; single race
+  190,70; track OK 573,427; car OK 410,436), world, HUD and race clock right (the car creeps
+  forward without input: the original does that too). Escape opens the pause menu; closing
+  (window, Alt+F4, "Spiel verlassen") ends the game.
+- [x] sound, music, videos: sound (waveOut, CALLBACK_THREAD) and CD music (track 2) play; the
+  videos (Indeo 4.1, MS ADPCM sound) play: the logo at the start, the intro with
+  PlayIntroAtStart=1 in Ubi.ini
+- [ ] saving and loading
+- [ ] the whole game played through
+
+## 4. Port
+
+- [ ] setup from the CD or a CD image (`required`, `video_marker`)
+- [ ] high resolution, widescreen, settings
+- [ ] gamepad
+- [ ] release (tag `v*`)
+
+## Open
+
+- Glide: grFogTable (table fog) and grAlphaControlsITRGBLighting not implemented
+- the first logo play goes through DrawDibDraw into the window: draws nothing here (no GDI
+  output to the window); the second one is copied by the game and shows
+- the intro's frame picture has single white pixels along its edges: original art or a
+  conversion glitch? (not the video: the picture around it)
+- videos and their sound (Indeo 4, AVIFile frame getter, MS ADPCM, codecs in SYSTEM.INI) to
+  recomp_kit too
+- the discovery changes (crates/recomp/src/discover.rs) and the other new imports go back
+  into recomp_kit (already there: Glide's oow, TerminateThread, semaphores, DirectInput's
+  SetEventNotification, WATCH per thread)
+
+## Learned
+
+- The CD holds every version loose (WPOD3DFX.EXE: Glide without MMX; PODX3DFX.EXE: Glide with
+  MMX; PODFXM64.EXE: Glide with the Maxi Sound 64's MIDI). The port uses WPOD3DFX.EXE. The
+  Maxi Sound version only adds MIDI music on the card's wavetable chip (94DLL32.dll
+  mpuMessage); the CD's audio track sounds better anyway.
+- The game reads C:\WINDOWS\UbiSoft\Ubi.ini ([POD2_0] Directory with a backslash at the end,
+  Language, Configuration = the CONFIG's number in INSTDATA\UBI.INS). `write_ubi_ini` in
+  main.rs makes it below the game folder when it is missing. Paths under `install_dir` are
+  the game folder (`host_path`).
+- Watcom: a function's jump table lies in front of its code (`past_own_table`); the linker
+  keeps unused library functions (found after the code before them, `gap_starts`); functions
+  share tails that are called on their own (an operand naming an instruction start becomes
+  an entry). `ret n` with n not a multiple of 4 marks data decoded as code.
+- `cargo build --release` does not build rtools: use `--workspace` after changing recomp.
+- The sound thread waits in GetMessageA for waveOut's MM_WOM_DONE (CALLBACK_THREAD): messages
+  posted to a thread go only to that thread, the windows' messages only to the thread that
+  made the first window.
+- Glide 2 uses the vertex's oow for TMU 0 unless grHints(GR_HINT_STWHINT,
+  GR_STWHINT_W_DIFF_TMU0) says otherwise. POD never calls grHints and leaves garbage in the
+  TMU's oow (98, 569, NaN): the HUD drew one texel (beige rectangles) and parts of the track
+  vanished once the car was in a curve. glide.rs now prefers the vertex's oow (the TMU's only
+  when the vertex's is 0, as Recoil leaves it). Also in recomp_kit.
+- The game swaps with grBufferSwap(0) and its time step is at least 700/65 ms (0x4b0554):
+  above ~93 fps the race ran too fast (the car drove off, the race clock 10x). main.rs paces
+  the pictures to the display, at most ~90 a second (`Pacing`).
+- Closing hung now and then: the shutdown (0x4a8704) takes the render lock (semaphore
+  [0x69b4e4]), kills the game thread with TerminateThread and asks the sound thread to stop;
+  the sound thread takes the same lock around every waveOutWrite. TerminateThread was ignored
+  (the dead thread took the lock back), and the shutdown never gives the lock back: the hook
+  on 0x4c0414 does. `RUSTPODGOLD_WATCH=1` shows each thread's last import and what it waits
+  for.
+- Keys reach the game only through DirectInput's event (SetEventNotification): the message
+  loop waits for it, then reads GetDeviceData (Escape, Enter in menus).
+- The sound start-up asks MCI_SYSINFO (number of CD drives). Without a cue sheet (it must be
+  in game_files or the game folder) the game shows "Problem with SoundDriver initialization".
+- Videos (0x48f114): AVIFileOpenA, every stream by AVIFileGetStream, AVIStreamGetFrame with
+  no wanted format (a packed 24-bit bottom-up DIB the game copies itself); the sound goes to
+  waveOut as MS ADPCM with CALLBACK_WINDOW, the game polls WHDR_DONE. The game plays them
+  only when SYSTEM.INI [Drivers32] VIDC.IV41 names ir41_32.dll and that file is in the system
+  folder: kernel32 answers both for the codecs avi.rs decodes. The `indeo` crate now has
+  FFmpeg's Indeo 4 (B-frames: FINPOD2), all six videos bit-exact with FFmpeg (`cargo test
+  --release -p indeo -- --include-ignored`); adpcm.rs bit-exact too (`-p win32 adpcm`).

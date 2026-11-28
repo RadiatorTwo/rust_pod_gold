@@ -1,0 +1,26 @@
+# What is known about the game, by address of the reference version (hex): name and a short
+# description; "?" marks a guess. Only addresses, names and descriptions: nothing of the EXE.
+# 0x401000 entry_example  the program's entry
+0x42fc90 controls_init_joysticks  reads both joysticks (0x47bb00, 0x47bce4), then marks them present anyway ([0x656018], [0x65604c] = 1)
+0x469838 cpu_clock_measure  rdtsc against timeGetTime over 2 x 250 ms: the CPU clock in Hz into [0x669b84]
+0x4698e4 cpu_clock_init  accepts 40..600 MHz (measures up to three times)
+0x47bb00 joystick_detect  joyGetPosEx on joystick 0 and 1, up to 5 tries each
+0x47bfd4 joystick_read  joyGetPosEx into the player's controls; after 400 failures the joystick is dropped
+0x4a32f8 render_swap  grBufferSwap(0): no wait for the display
+0x4b0554 frame_time_step  timeGetTime difference * 65 into [0x6569d8] (clamped 700..30000, i.e. 10.8..461 ms), added to the game clock [0x6569dc]
+0x42d514 menu_frame?  once [0x69b518] (quit) is set: Sleep(5000), waiting for the main thread's TerminateThread
+0x4a0148 game_thread  the game's own thread (CreateThread at 0x4a831c, handle in [0x69b500]); the main thread only pumps messages
+0x4a8704 shutdown  takes the render lock [0x69b4e4], TerminateThread of the game thread, 0x4c0414, sound shutdown (asks the sound thread, waits)
+0x4a8931 message_loop  MsgWaitForMultipleObjects on the keyboard's DirectInput event [0x69b558], then GetDeviceData
+0x4a8b08 key_queue_push  20 keys at [0x69b570], count [0x69b598] (WM_KEYDOWN: Escape 0x108, Enter 0x103, ...)
+0x4c0414 shutdown_empty  empty; hooked: gives the render lock back (hooks.rs)
+0x4c52df sound_write  takes the render lock [0x69b4e4] around waveOutWrite
+0x69b4e4 render_lock  semaphore (CreateSemaphoreA at 0x4a8880), taken by the game thread, the sound thread and the shutdown
+0x48ece8 indeo_installed  SYSTEM.INI [Drivers32] VIDC.IV41 = ir41_32.dll and FindFirstFileA of it in the system folder; without: NoIndeo.BBM for 10 s, no videos
+0x48f114 video_play  plays a video (name in eax); mode byte [0x5b0ae9]: 1 = through DrawDibDraw to the window, 0 = frames copied by the game (0x48fbd8)
+0x48f530 video_open  AVIFileOpenA, every stream by AVIFileGetStream, AVIStreamGetFrameOpen(stream, null) for the video
+0x48f9d0 video_draw_dib  DrawDibDraw of the frame (packed DIB, bits after the header) into the window's DC [0x5b1064]
+0x48fbd8 video_draw  copies the 24-bit bottom-up DIB from AVIStreamGetFrame to the screen (0x4a5e50)
+0x48ff48 video_loop?  frame by the clock (AVIStreamTimeToSample), polls the sound headers' WHDR_DONE
+0x490664 video_sound_open  waveOutOpen with the stream's format (MS ADPCM), CALLBACK_WINDOW; "sound driver busy" when it fails
+0x49cc5f startup_videos  logo.AVI (DrawDib mode first, then copied), intro (Ubi.ini PlayIntroAtStart)
