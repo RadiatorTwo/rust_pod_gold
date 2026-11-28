@@ -11,8 +11,11 @@ Built with [recomp_kit](https://github.com/RadiatorTwo/recomp_kit).
 ## Playing
 
 You need the PC version of the game. Download the release, unpack it, and put your CD image
-(.iso or .bin) next to `rust_pod_gold.exe` or copy the CD into `game_files` (see
-`game_files/README.txt`). Start `rust_pod_gold.exe`.
+(the .cue with its .bin: the music is the CD's audio track) next to `rust_pod_gold.exe` or
+into `game_files` (see `game_files/README.txt`). Start `rust_pod_gold.exe`. F10 opens the
+settings (window, resolution, VSync, frame rate, language).
+
+Linux has not been tested yet.
 
 ## Building
 
