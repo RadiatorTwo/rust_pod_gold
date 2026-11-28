@@ -24,3 +24,8 @@
 0x48ff48 video_loop?  frame by the clock (AVIStreamTimeToSample), polls the sound headers' WHDR_DONE
 0x490664 video_sound_open  waveOutOpen with the stream's format (MS ADPCM), CALLBACK_WINDOW; "sound driver busy" when it fails
 0x49cc5f startup_videos  logo.AVI (DrawDib mode first, then copied), intro (Ubi.ini PlayIntroAtStart)
+0x415ad0 steer_joystick  analog steering from the joystick's X less its centre (curve x*|x|/range + |x|) into the car's steering
+0x415f98 steer_player  per car and race frame: steering by the player's controller ([0x656018 + player*0x34]); hooked (pad.rs: a race runs)
+0x418098 pedals_joystick  (inside 0x418040..) gas from the joystick's Y above its centre, brake below, analog
+0x655edc joystick_input  per player 0x88: X, Y (0..255), then the buttons (dwords)
+0x655fec joystick_calibration  per player 0x34: ranges, centre (+0x10 X, +0x14 Y), quarter thresholds, present flags (+0x2c, +0x2d), buttons (+0x2f)

@@ -8,6 +8,7 @@
 
 mod hooks;
 mod options;
+mod pad;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
@@ -79,6 +80,18 @@ impl Game for MyGame {
 
     fn hooks(&self) -> Vec<(u32, recomp::rt::Hook)> {
         hooks::all()
+    }
+
+    fn joystick_axes(&self, _n: u32, p: &win32::platform::dinput::Pad) -> [f32; 6] {
+        pad::joystick_axes(p)
+    }
+
+    fn pad_keys(&self) -> &'static [(u32, &'static str)] {
+        pad::keys()
+    }
+
+    fn pad_start(&self) -> win32::PadStart {
+        pad::start()
     }
 
     fn options(&self) -> Vec<win32::platform::options::Page> {

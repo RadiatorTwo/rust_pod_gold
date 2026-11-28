@@ -39,7 +39,11 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   anti-aliasing, texture filter, frame rate display), Game (language: the system's or one of
   the five on the CD, written into Ubi.ini at every start)
 - [ ] widescreen
-- [ ] gamepad
+- [x] gamepad (src/pad.rs): winmm joysticks from the pads (framework); POD's "Wheel" (Options,
+  Controls, the steering wheel) steers with the left stick and takes RT as gas, LT as brake,
+  analog (0x415ad0, 0x418098); A/B gear up/down (the game's assignment). Menus: D-pad or stick
+  as arrows, A Enter, B Escape, Start Enter; in a race Start pauses. Tested by script: menus to
+  a race with A only, the options and the controls screen, gas, steering, pause
 - [ ] release (tag `v*`)
 
 ## Open
@@ -57,6 +61,11 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Learned
 
+- Joysticks: POD reads them with joyGetPosEx (only X, Y and the buttons; 0x47bb00 detects,
+  0x47bce4 calibrates from joyGetDevCapsA's ranges and wants the stick centred at the start,
+  0x47bfd4 reads into 0x655edc, player 2 at +0x88). The steering per car (0x415f98) picks by
+  the controller: analog X in 0x415ad0, Y as gas/brake in 0x418098. The pad must be connected
+  when the game starts.
 - Fog: glide.rs does table fog now (grFogTable, grFogMode 2: the entry for the pixel's w,
   interpolated). POD itself never turns Glide fog on: every grFogMode call passes 0 (0x4a6a61,
   0x4a6b0b, 0x4a6c3d); 0x4a5e00 loads an exponential table first, and the only

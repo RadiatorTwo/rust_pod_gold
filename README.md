@@ -15,6 +15,9 @@ You need the PC version of the game. Download the release, unpack it, and put yo
 into `game_files` (see `game_files/README.txt`). Start `rust_pod_gold.exe`. F10 opens the
 settings (window, resolution, VSync, frame rate, language).
 
+Gamepad: connect it before starting, then choose the steering wheel in Options, Controls.
+The left stick steers, RT is gas, LT brake (both analog); the menus work with the D-pad, A and B.
+
 Linux has not been tested yet.
 
 ## Building
