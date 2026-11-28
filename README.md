@@ -1,6 +1,8 @@
 # POD Gold in Rust
 
-POD Gold (YEAR) recompiled to native code: your own copy of the game's EXE is translated to
+> **Work in progress.** This port still has lots of problems. I'm working on it.
+
+POD Gold (1997) recompiled to native code: your own copy of the game's EXE is translated to
 the machine code of your computer when the program starts, and Windows and DirectX are
 replaced by Rust code (OpenGL, winit, cpal, gilrs). Runs on 64-bit Windows and Linux.
 
