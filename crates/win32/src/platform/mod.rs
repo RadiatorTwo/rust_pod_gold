@@ -655,7 +655,7 @@ impl GuestThread {
     pub fn resume(&self) -> u32 {
         let mut n = lock(&self.suspend);
         let was = *n;
-        if was > 0 && !self.killed.load(Ordering::Relaxed) {
+        if was > 0 && !self.killed() {
             *n -= 1;
             self.suspends.store(*n, Ordering::Relaxed);
             if *n == 0 {
@@ -1339,7 +1339,8 @@ pub fn run_game(img: &Image, dlls: &[Image], game_dir: PathBuf) -> u32 {
     rt::set_yield(turn_yield);
     catch_faults();
     if recomp::config::env("WATCH").is_some() {
-        // where the game is, every 2 s (for hangs)
+        // where the game is, every 2 s (for hangs): the last import call, and per thread its
+        // last one and what it waits for
         WATCHING.store(true, Ordering::Relaxed);
         std::thread::spawn(|| {
             loop {
