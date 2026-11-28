@@ -22,7 +22,15 @@ pub fn pages() -> Vec<Page> {
         },
         Page {
             title: "Game",
-            rows: vec![language_row()],
+            rows: vec![
+                language_row(),
+                Row::on_off(
+                    "Stick pedals",
+                    "Gas and brake with the left stick too (up, down); else only RT and LT",
+                    || crate::pad::STICK_PEDALS.get(),
+                    |on| crate::pad::STICK_PEDALS.set(on),
+                ),
+            ],
         },
     ]
 }

@@ -29,3 +29,4 @@
 0x418098 pedals_joystick  (inside 0x418040..) gas from the joystick's Y above its centre, brake below, analog
 0x655edc joystick_input  per player 0x88: X, Y (0..255), then the buttons (dwords)
 0x655fec joystick_calibration  per player 0x34: ranges, centre (+0x10 X, +0x14 Y), quarter thresholds, present flags (+0x2c, +0x2d), buttons (+0x2f)
+0x43a41c controls_joystick_name  controls screen: the text of row eax for joystick control edx (2 Up, 3 Down from the dictionary KIBOARD, 4.. "Button n"); hooked (pad.rs: the pad's names)

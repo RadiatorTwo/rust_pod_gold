@@ -16,7 +16,8 @@ into `game_files` (see `game_files/README.txt`). Start `rust_pod_gold.exe`. F10 
 settings (window, resolution, VSync, frame rate, language).
 
 Gamepad: connect it before starting, then choose the steering wheel in Options, Controls.
-The left stick steers, RT is gas, LT brake (both analog); the menus work with the D-pad, A and B.
+The left stick steers, RT is gas, LT brake (both analog; F10 "Stick pedals" adds the stick's
+up and down); the menus work with the D-pad, A and B.
 
 Linux has not been tested yet.
 

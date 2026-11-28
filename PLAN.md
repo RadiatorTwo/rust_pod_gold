@@ -42,8 +42,11 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 - [x] gamepad (src/pad.rs): winmm joysticks from the pads (framework); POD's "Wheel" (Options,
   Controls, the steering wheel) steers with the left stick and takes RT as gas, LT as brake,
   analog (0x415ad0, 0x418098); A/B gear up/down (the game's assignment). Menus: D-pad or stick
-  as arrows, A Enter, B Escape, Start Enter; in a race Start pauses. Tested by script: menus to
-  a race with A only, the options and the controls screen, gas, steering, pause
+  as arrows, A Enter, B Escape, Start Enter; in a race Start pauses. Outside a race the axes
+  rest (the game's lists moved with the triggers). The controls screen shows RT, LT, A, B...
+  (hook 0x43a41c). F10, Game: "Stick pedals" (gas/brake with the stick too, off). Tested by
+  script: menus to a race with A only, the options and the controls screen, gas (RT: 122 MPH
+  after 9 s, none: 14; this track's start rolls downhill without input), steering, pause
 - [ ] release (tag `v*`)
 
 ## Open

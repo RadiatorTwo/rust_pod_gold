@@ -20,6 +20,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (SHUTDOWN_AFTER_GAME_THREAD, give_back_render_lock),
         (FRAME_TIME_STEP, frame_time_step),
         (crate::pad::STEERING, crate::pad::steering),
+        (crate::pad::CONTROL_NAME, crate::pad::control_name),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }
