@@ -1,9 +1,8 @@
-//! The port's settings menu (F10): the display (fullscreen, resolution, vsync, frame rate
-//! limit, the framework's picture rows) and the game's language. Saved in the game's
-//! registry key (game_files/POD/registry.txt).
+//! The port's settings menu (F10): the display (the framework's rows: fullscreen,
+//! resolution, vsync, frame rate limit, pictures) and the game's language. Saved in the
+//! game's registry key (game_files/POD/registry.txt).
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::Duration;
 use win32::platform::advapi32;
 use win32::platform::options::{self, Page, Row};
 
@@ -14,8 +13,8 @@ pub fn pages() -> Vec<Page> {
             rows: vec![
                 options::fullscreen(),
                 options::window_size(),
-                vsync_row(),
-                max_fps_row(),
+                options::vsync(),
+                options::max_fps(),
                 options::anti_aliasing(),
                 options::textures(),
                 options::frame_rate_display(),
@@ -45,56 +44,6 @@ fn dword(cache: &AtomicU32, name: &str, ok: impl Fn(u32) -> bool, default: u32) 
 fn set_dword(cache: &AtomicU32, name: &str, v: u32) {
     cache.store(v, Ordering::Relaxed);
     advapi32::set_value("", name, 4, &v.to_le_bytes());
-}
-
-/// Vsync (setting `VSync`, on by default): pictures change at the display's refresh, no
-/// tearing.
-static VSYNC: AtomicU32 = AtomicU32::new(u32::MAX);
-
-pub fn vsync() -> bool {
-    dword(&VSYNC, "VSync", |v| v <= 1, 1) == 1
-}
-
-fn vsync_row() -> Row {
-    Row::on_off(
-        "VSync",
-        "Pictures change at the display's refresh (no tearing)",
-        vsync,
-        |on| set_dword(&VSYNC, "VSync", on as u32),
-    )
-}
-
-/// The most pictures a second (setting `MaxFps`). Not above 90: the game's time step is at
-/// least 700/65 ms a frame (0x4b0554), above ~93 pictures a second the race runs too fast.
-const FPS_CHOICES: [u32; 4] = [30, 60, 75, 90];
-const DEFAULT_MAX_FPS: u32 = 90;
-static MAX_FPS: AtomicU32 = AtomicU32::new(u32::MAX);
-
-pub fn max_fps() -> u32 {
-    dword(
-        &MAX_FPS,
-        "MaxFps",
-        |f| FPS_CHOICES.contains(&f),
-        DEFAULT_MAX_FPS,
-    )
-}
-
-/// The shortest time between two pictures.
-pub fn min_period() -> Duration {
-    Duration::from_secs(1) / max_fps()
-}
-
-fn max_fps_row() -> Row {
-    Row::choice(
-        "Max FPS",
-        "The most pictures a second (the game runs too fast above 90)",
-        || {
-            let cur = max_fps();
-            let k = FPS_CHOICES.iter().position(|&f| f == cur).unwrap_or(0);
-            (FPS_CHOICES.iter().map(|f| f.to_string()).collect(), k)
-        },
-        |k| set_dword(&MAX_FPS, "MaxFps", FPS_CHOICES[k.min(FPS_CHOICES.len() - 1)]),
-    )
 }
 
 /// The languages on the CD (DATA\BINARY\DICOS), as Ubi.ini names them; 0 in the setting

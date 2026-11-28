@@ -7,7 +7,7 @@
 0x47bb00 joystick_detect  joyGetPosEx on joystick 0 and 1, up to 5 tries each
 0x47bfd4 joystick_read  joyGetPosEx into the player's controls; after 400 failures the joystick is dropped
 0x4a32f8 render_swap  grBufferSwap(0): no wait for the display
-0x4b0554 frame_time_step  timeGetTime difference * 65 into [0x6569d8] (clamped 700..30000, i.e. 10.8..461 ms), added to the game clock [0x6569dc]
+0x4b0554 frame_time_step  timeGetTime difference * 65 into [0x6569d8] (clamped 700..30000, i.e. 10.8..461 ms), added to the game clock [0x6569dc]; also called in a wait loop by the video player (0x490448); hooked: real time, whole ms
 0x42d514 menu_frame?  once [0x69b518] (quit) is set: Sleep(5000), waiting for the main thread's TerminateThread
 0x4a0148 game_thread  the game's own thread (CreateThread at 0x4a831c, handle in [0x69b500]); the main thread only pumps messages
 0x4a8704 shutdown  takes the render lock [0x69b4e4], TerminateThread of the game thread, 0x4c0414, sound shutdown (asks the sound thread, waits)

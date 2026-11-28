@@ -140,33 +140,16 @@ fn with_value(text: &str, key: &str, value: &str) -> String {
     out
 }
 
-/// The frame pace. The game swaps without waiting for the display (grBufferSwap(0)) and takes
-/// at least 700/65 ms per frame as its time step (0x4b0554): above ~93 pictures a second the
-/// race ran faster than real time (at 1000 fps, ten times: the race clock, the cars). The
-/// menu's frame rate limit is at most 90. With vsync the pictures keep to the display's
-/// refreshes, one every n refreshes; without, they come at the limit.
+/// The frame pace (F10: VSync, Max FPS). The game swaps without waiting for the display
+/// (grBufferSwap(0)); its time step is the real time at any rate (`hooks::frame_time_step`),
+/// in whole milliseconds: at most 1000 pictures a second, or the race runs fast again.
 struct Pacing(win32::platform::tween::Pacer);
 
 static PACING: Pacing = Pacing(win32::platform::tween::Pacer::new());
 
 impl win32::GlideExt for Pacing {
     fn before_shown(&self) {
-        let min = options::min_period();
-        if !options::vsync() {
-            win32::platform::gl::set_vsync(false);
-            return self.0.pace(min);
-        }
-        win32::platform::gl::set_vsync(true);
-        let refresh = win32::platform::window::vblank();
-        let period = match refresh {
-            // the fewest refreshes not shorter than the limit's period (a little shorter is
-            // fine: 60 fps on a 60.01 Hz display)
-            Some((_, every)) if !every.is_zero() => {
-                every * (min.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32
-            }
-            _ => min,
-        };
-        self.0.pace_on(period, refresh);
+        win32::platform::frame_limit::pace(&self.0, std::time::Duration::from_millis(1));
     }
 }
 

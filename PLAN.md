@@ -25,8 +25,8 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 - [x] sound, music, videos: sound (waveOut, CALLBACK_THREAD) and CD music (track 2) play; the
   videos (Indeo 4.1, MS ADPCM sound) play: the logo at the start, the intro with
   PlayIntroAtStart=1 in Ubi.ini
-- [ ] saving and loading
-- [ ] the whole game played through
+- [x] saving and loading
+- [ ] the whole game played through (finishing a race works)
 
 ## 4. Port
 
@@ -35,7 +35,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   in DATA\BINARY\VIDEO) and WPOD3DFX.EXE into game_files/POD; Ubi.ini is written with the
   system's language (English, French, Spanish, German, Italian; else English); the cue sheet
   stays where it is (cdaudio finds it in game_files or next to the program)
-- [x] settings menu (F10, src/options.rs): Display (fullscreen, resolution, VSync, Max FPS 30..90,
+- [x] settings menu (F10, src/options.rs): Display (fullscreen, resolution, VSync, Max FPS 30..360 or Unlimited,
   anti-aliasing, texture filter, frame rate display), Game (language: the system's or one of
   the five on the CD, written into Ubi.ini at every start)
 - [ ] widescreen
@@ -44,7 +44,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- Glide: grFogTable (table fog) and grAlphaControlsITRGBLighting not implemented
+- Glide: grAlphaControlsITRGBLighting not implemented
 - the first logo play goes through DrawDibDraw into the window: draws nothing here (no GDI
   output to the window); the second one is copied by the game and shows
 - the intro's frame picture has single white pixels along its edges: original art or a
@@ -57,6 +57,10 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Learned
 
+- Fog: glide.rs does table fog now (grFogTable, grFogMode 2: the entry for the pixel's w,
+  interpolated). POD itself never turns Glide fog on: every grFogMode call passes 0 (0x4a6a61,
+  0x4a6b0b, 0x4a6c3d); 0x4a5e00 loads an exponential table first, and the only
+  grFogMode(GR_FOG_WITH_TABLE) is in 0x4981d8, which nothing calls.
 - The cars were white: POD downloads their textures, then calls grSstWinOpen again and draws
   with them. The Voodoo keeps its TMU memory through grSstWinClose/grSstWinOpen; glide.rs
   dropped it with the old screen. Now the textures and the palette go over to the new one
@@ -93,8 +97,12 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   vanished once the car was in a curve. glide.rs now prefers the vertex's oow (the TMU's only
   when the vertex's is 0, as Recoil leaves it). Also in recomp_kit.
 - The game swaps with grBufferSwap(0) and its time step is at least 700/65 ms (0x4b0554):
-  above ~93 fps the race ran too fast (the car drove off, the race clock 10x). main.rs paces
-  the pictures to the display, at most ~90 a second (`Pacing`).
+  above ~93 fps the race ran too fast (the car drove off, the race clock 10x). The hook on
+  0x4b0554 gives the real time since the last frame (whole ms, the rest carried, at least
+  1 ms): the race clock keeps to real time at 90, 144, vsync and unlimited (~870 fps
+  measured). Steps of 0 stopped the logo video (its wait loop calls 0x4b0554 ~30000 times a
+  second). The pictures are paced by the framework's `frame_limit` (F10: VSync, Max FPS), at
+  most 1000 a second.
 - Closing hung now and then: the shutdown (0x4a8704) takes the render lock (semaphore
   [0x69b4e4]), kills the game thread with TerminateThread and asks the sound thread to stop;
   the sound thread takes the same lock around every waveOutWrite. TerminateThread was ignored
