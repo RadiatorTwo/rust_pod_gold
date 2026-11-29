@@ -66,7 +66,6 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 ## Open
 
 - Glide: grAlphaControlsITRGBLighting not implemented
-- `GlideExt::vertex` to recomp_kit too
 - the first logo play goes through DrawDibDraw into the window: draws nothing here (no GDI
   output to the window); the second one is copied by the game and shows
 - the intro's frame picture has single white pixels along its edges: original art or a
