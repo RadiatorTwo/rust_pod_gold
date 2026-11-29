@@ -1,5 +1,6 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
-//! resolution, vsync, frame rate limit, pictures) and the game's language. Saved in the
+//! resolution, vsync, frame rate limit, pictures), the game's language, and Advanced (sub-pixel
+//! geometry, draw distance, car detail). Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -18,11 +19,28 @@ pub fn pages() -> Vec<Page> {
                 options::anti_aliasing(),
                 options::textures(),
                 options::frame_rate_display(),
+            ],
+        },
+        Page {
+            title: "Advanced",
+            rows: vec![
                 Row::on_off(
                     "Sub-pixel geometry",
                     "Polygons at their exact place; off: the original's whole pixels (they wobble)",
                     || crate::subpixel::SUBPIXEL.get(),
                     |on| crate::subpixel::SUBPIXEL.set(on),
+                ),
+                Row::on_off(
+                    "Draw distance",
+                    "The whole track drawn far ahead; off: the original's (scenery pops in, gaps)",
+                    || crate::view::DRAW_DISTANCE.get(),
+                    |on| crate::view::DRAW_DISTANCE.set(on),
+                ),
+                Row::on_off(
+                    "Car detail",
+                    "Cars always with their full model; off: simpler ones from a short distance",
+                    || crate::view::CAR_DETAIL.get(),
+                    |on| crate::view::CAR_DETAIL.set(on),
                 ),
             ],
         },

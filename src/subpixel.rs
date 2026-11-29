@@ -6,7 +6,7 @@
 //! pixel to pixel as the camera moves, the polygons wobble (as on a PlayStation). The sky
 //! (0x48d774, drawn by 0x49b088) does the same in 16.16 fixed point.
 //!
-//! The setting `SubpixelGeometry` (F10, Display, on by default) gives Glide the exact places:
+//! The setting `SubpixelGeometry` (F10, Advanced, on by default) gives Glide the exact places:
 //!
 //! - After the game's projection the exact place of each vertex is noted (f / z exact, the
 //!   fraction kept). A vertex Glide gets at one of these whole pixels with the same z (its oow

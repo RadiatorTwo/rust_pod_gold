@@ -60,3 +60,10 @@
 0x46d508 sound_options_read  Ubi.ini POD2_0: Dolby (into [0x500f70] only if 0x486a10 says MMX; hooked to say so), Stereo ([0x500f74], 0x4c6300 swaps pan)
 0x486a10 cpu_kind  2 with MMX (cpuid); hooked: 2 (mixer.rs)
 0x4981d8 fog_table_init  table fog (0x498110, grFogMode(2), grFogTable); nothing calls it
+0x49ce04 view_scene  one view of the race: matrices, cars, track (0x4276c4), sky, objects; hooked (view.rs: far, lists)
+0x4276c4 track_draw  eax = the player car's sector, edx = view: 0x427544 for each sector in [sector+0x2c] ([+0x28] of them), then the sector itself
+0x427544 sector_draw  sphere test 0x457c98, the sector's mesh, its objects, the dynamic ones in it
+0x4649f4 visibility_load  per sector of the track file: count into [sector+0x28], sector pointers into [sector+0x2c]; sectors [0x57ef78] (0x58 bytes, [0x57ef74] of them, box at +0x10); hooked (view.rs)
+0x457c98 frustum  stdcall (dx, dy, dz, radius; 16.16): 0 beyond one of the view's 4 sides (planes 0x661460..); hooked (view.rs: radius x2)
+0x669b74 view_depth  polygons with no vertex nearer are dropped (0x491e34, 0x492838, 0x493160...); 800 in a race (0x4a6634, 0x4987fc), set to 6000 (view.rs)
+0x4269b4 car_draw_lod  per car and view: camera distance |dx|+|dy|+|dz|: full <= 35, [group+0x78] <= 70, [group+0x7c] <= 130, else a sprite; patched to full (view.rs)

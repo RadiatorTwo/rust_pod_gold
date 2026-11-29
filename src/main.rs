@@ -13,6 +13,7 @@ mod options;
 mod pad;
 mod pictures;
 mod subpixel;
+mod view;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
@@ -79,7 +80,14 @@ impl Game for MyGame {
 
     fn smc(&self) -> SmcSpec {
         // self-modifying code beyond `mov [code], x` (see `rtools smc`)
-        SmcSpec::default()
+        SmcSpec {
+            imm_fields: view::imm_fields(),
+            ..SmcSpec::default()
+        }
+    }
+
+    fn code_patches(&self) -> Vec<(u32, &'static [u8], &'static [u8])> {
+        view::code_patches()
     }
 
     fn hooks(&self) -> Vec<(u32, recomp::rt::Hook)> {

@@ -44,7 +44,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   swap, clear and the scene again, the static data put back, the cars' drawn groups and the
   camera a frame late between the last two frames. Measured (picture log): even steps at 60,
   144, 240 and unlimited (~500 fps); computer cars drive, pause and resume work
-- [x] sub-pixel geometry (src/subpixel.rs, F10 Display "Sub-pixel geometry", on): the game
+- [x] sub-pixel geometry (src/subpixel.rs, F10 Advanced "Sub-pixel geometry", on): the game
   projects to whole pixels (0x4db97c), the polygons wobbled; the exact places are noted at the
   projection and given to Glide's vertices with the same pixel and z (`GlideExt::vertex`). The
   clipping's new vertices (0x499be4) are put where the exact edge crosses the view's edge. The
@@ -52,6 +52,11 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   0x4da7ed, called right after it), its depth clipping interpolated in 1/depth as the game
   does. Measured: every vertex inside the view found; clipping 93 % (the rest corners, exact
   anyway), sky 98 % (a polygon with a point missing stays whole pixels)
+- [x] draw distance and detail (src/view.rs): view depth 6000 instead of 800, every sector drawn
+  in every view (the track's lists only while drawing), frustum margin doubled, cars always at
+  full detail. Measured: clear colour through ~700 pixels a picture before, ~150 after (a face
+  the track lacks). F10, Advanced: "Draw distance", "Car detail" (on; the LOD distances are
+  read at run time: `imm_fields`), and "Sub-pixel geometry" moved there
 - [ ] widescreen
 - [x] gamepad (src/pad.rs): winmm joysticks from the pads (framework); POD's "Wheel" (Options,
   Controls, the steering wheel) steers with the left stick and takes RT as gas, LT as brake,
