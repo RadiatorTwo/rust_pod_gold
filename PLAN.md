@@ -65,10 +65,8 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- fog: WPOD3DFX.EXE barely uses it (grFogTable once, grFogMode four times, menu to race);
-  the D3D version (WPODD3D.EXE / PODD3DX.EXE) has the fog: take it over from there
-- sound effects with reverb and the like: in the software MMX version (PODMMX.EXE); take
-  them over from there
+- sound effects (src/mixer.rs): to be listened to (recordings: user). Cheat "effect" (Shift+F1,
+  feature cheats) steps through the modes; Dolby: the game's own option (Options, sound)
 - the first logo play goes through DrawDibDraw into the window: draws nothing here (no GDI
   output to the window); the second one is copied by the game and shows
 - the intro's frame picture has single white pixels along its edges: original art or a
@@ -80,6 +78,20 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   SetEventNotification, WATCH per thread)
 
 ## Learned
+
+- Fog: no version has it. WPOD3DFX has table fog code (0x4981d8: table 0x498110, grFogMode(2),
+  grFogTable), but nothing calls it; a race only sets grFogMode(0). WPODD3D (Direct3D 1,
+  execute buffers) sets no fog render state (0x1c, 0x22..0x26). The 3dfx version is the
+  richest: only it has FINPOD2.AVI and PLAK3DFX.BBM, its own Mirror_Faces and
+  ModeCameraDuplex allocations; the D3D one only adds texture shrinking/swapping
+  (Texture.swp) and a Gouraud table.
+- Sound effects: the tracks' sound events of type 12 ("lance reverb force N", FIX.MEG) set an
+  effect mode 0..6 (0x4c5ed8) in every version. The 3dfx mixer (0x4dc10a) does one echo for any
+  mode but 0; the MMX version's (PODMMX 0x4b8f38) has a reverb per mode 1..4, a flanger (5) and
+  an echo (6, never fed there), and with the "Dolby" option (read by all versions, used only by
+  MMX: 0x4b91f8) a surround channel per voice (+0x44) through a Hilbert band-pass FIR, Lt = L + S,
+  Rt = R - S. mixer.rs replaces the 3dfx mixer with all of it (the FIR's taps are designed at
+  start as the MMX version does). The voice records and the sound engine are the same in both.
 
 - Joysticks: POD reads them with joyGetPosEx (only X, Y and the buttons; 0x47bb00 detects,
   0x47bce4 calibrates from joyGetDevCapsA's ranges and wants the stick centred at the start,

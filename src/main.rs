@@ -8,6 +8,7 @@
 
 mod frames;
 mod hooks;
+mod mixer;
 mod options;
 mod pad;
 mod pictures;
@@ -83,6 +84,15 @@ impl Game for MyGame {
 
     fn hooks(&self) -> Vec<(u32, recomp::rt::Hook)> {
         hooks::all()
+    }
+
+    #[cfg(feature = "cheats")]
+    fn cheats(&self) -> &'static [win32::Cheat] {
+        &[win32::Cheat {
+            name: "effect",
+            key: 1,
+            run: mixer::next_effect,
+        }]
     }
 
     fn joystick_axes(&self, _n: u32, p: &win32::platform::dinput::Pad) -> [f32; 6] {

@@ -50,3 +50,13 @@
 0x499be4 clip_view  Sutherland-Hodgman on whole pixels against [0x6561f4] left, right, top, bottom; records of 0x2c in place, new count in eax; hooked (subpixel.rs)
 0x4daa46 scale_vector  esi *= eax (16.16, in place); hooked for the sky (subpixel.rs)
 0x4da7ed vector_length  of eax (table square root); hooked for the sky's depth (subpixel.rs)
+0x4dc10a sound_mix  the mixer (asm): esi = output (16-bit stereo, 22050 Hz), eax = bytes (880); voices at 0x4f9714 (64 x 0x84) into a ring, echo for effect mode != 0; hooked (mixer.rs: the MMX version's effects and Dolby)
+0x4dc0d9 voice_gain  double [+0x7c] = vol * (127 - pan) + vol * pan * 2^32, the asm mixer's two gains in one
+0x4c5ed8 sound_effect_mode  [0x4f6314] = eax (0..6), from type 12 sound events ("lance reverb force N")
+0x4c5b4c voice_update  volume +0x14, pan +0x20, surround level +0x44, step glide +0x4c/+0x74
+0x4c5f54 voice_start  a free voice of 64 at 0x4f9714 set up from a sample
+0x4c4a78 voice_select  at most 10 loudest playing voices get +0x40 (mixed this buffer)
+0x4c526c sound_fill  buffer counter % 100: mixes 880 bytes (0x4c49c4) under the mutex [0x4fbd58], then waveOutWrite
+0x46d508 sound_options_read  Ubi.ini POD2_0: Dolby (into [0x500f70] only if 0x486a10 says MMX; hooked to say so), Stereo ([0x500f74], 0x4c6300 swaps pan)
+0x486a10 cpu_kind  2 with MMX (cpuid); hooked: 2 (mixer.rs)
+0x4981d8 fog_table_init  table fog (0x498110, grFogMode(2), grFogTable); nothing calls it

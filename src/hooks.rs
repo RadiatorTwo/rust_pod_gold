@@ -27,6 +27,8 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::subpixel::SKY_DRAW, crate::subpixel::sky_draw),
         (crate::subpixel::SCALE_VECTOR, crate::subpixel::sky_point),
         (crate::subpixel::VECTOR_LENGTH, crate::subpixel::sky_depth),
+        (crate::mixer::MIX, crate::mixer::mix),
+        (crate::mixer::CPU_KIND, crate::mixer::cpu_kind),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }

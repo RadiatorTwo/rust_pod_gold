@@ -200,6 +200,8 @@ fn alpha(logic: &LogicClock) -> Option<u32> {
 /// The race's scene, the logic frame's own drawing and each picture's: the race shown a frame
 /// late. The logic frame's own drawing notes where everything is first.
 pub fn scene(c: &mut Cpu) {
+    #[cfg(feature = "cheats")]
+    win32::platform::cheats::run_pending(c);
     let Some((_, _, rate)) = racing() else {
         return call_original(c, SCENE.at());
     };
