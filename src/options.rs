@@ -1,6 +1,6 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
 //! resolution, vsync, frame rate limit, pictures), the game's language, and Advanced (sub-pixel
-//! geometry, draw distance, car detail). Saved in the
+//! geometry, draw distance, car detail, fill gaps). Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -41,6 +41,12 @@ pub fn pages() -> Vec<Page> {
                     "Cars always with their full model; off: simpler ones from a short distance",
                     || crate::view::CAR_DETAIL.get(),
                     |on| crate::view::CAR_DETAIL.set(on),
+                ),
+                Row::on_off(
+                    "Fill gaps",
+                    "Where the track lacks a face, the colour around it; off: the clear colour shows",
+                    || crate::view::FILL_GAPS.get(),
+                    |on| crate::view::FILL_GAPS.set(on),
                 ),
             ],
         },

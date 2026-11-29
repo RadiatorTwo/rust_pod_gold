@@ -17,8 +17,12 @@
 //! |dy|, |dz|): full up to 35, then a simpler one, a simpler one still beyond 70, a sprite
 //! beyond 130; a car just ahead of the chase camera turned simple. Here always the full one.
 //!
-//! Settings (F10, Advanced): `DrawDistance` (the depth, the lists, the frustum's margin) and
-//! `CarDetail` (the cars' full model), both on by default; off: the original's.
+//! The gaps: where the track itself lacks a face (or a crack opens between two polygons) the
+//! clear colour showed through. Once a view is drawn, its uncovered pixels take the colour
+//! around them (`glide::fill_holes`).
+//!
+//! Settings (F10, Advanced): `DrawDistance` (the depth, the lists, the frustum's margin),
+//! `CarDetail` (the cars' full model) and `FillGaps`, on by default; off: the original's.
 
 use recomp::rt::{Cpu, ESP, call_original};
 use recomp::ver::Us;
@@ -29,6 +33,8 @@ use win32::platform::setting::Setting;
 pub static DRAW_DISTANCE: Setting = Setting::new("DrawDistance", "DRAW_DISTANCE", true);
 /// The cars always with their full model.
 pub static CAR_DETAIL: Setting = Setting::new("CarDetail", "CAR_DETAIL", true);
+/// The gaps in a view filled with the colour around them.
+pub static FILL_GAPS: Setting = Setting::new("FillGaps", "FILL_GAPS", true);
 
 /// One view of the race scene: eax the view.
 pub const VIEW_SCENE: Us = Us(0x49ce04);
@@ -46,9 +52,19 @@ pub fn view_scene(c: &mut Cpu) {
         };
         m.wr32(Us(at).at() + 2, d);
     }
-    if !DRAW_DISTANCE.get() {
-        return call_original(c, VIEW_SCENE.at());
+    if DRAW_DISTANCE.get() {
+        far_view(c);
+    } else {
+        call_original(c, VIEW_SCENE.at());
     }
+    if FILL_GAPS.get() {
+        win32::platform::glide::fill_holes();
+    }
+}
+
+/// The view with the view depth and every sector.
+fn far_view(c: &mut Cpu) {
+    let m = mem();
     m.wr32(FAR.at(), FAR_DEPTH);
     let lists = LISTS.lock().unwrap().clone();
     // the lists are still the track's (not another track's since)

@@ -57,6 +57,15 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   full detail. Measured: clear colour through ~700 pixels a picture before, ~150 after (a face
   the track lacks). F10, Advanced: "Draw distance", "Car detail" (on; the LOD distances are
   read at run time: `imm_fields`), and "Sub-pixel geometry" moved there
+- [x] gaps filled (src/view.rs, win32 fill.rs, F10 Advanced "Fill gaps", on): Glide writes each
+  pixel's coverage into a third attachment (R8, blended with MAX: opaque 1, blended by alpha
+  the alpha, added light and shadows 0; needs GL 4.0 or ARB_draw_buffers_blend); after each
+  race view, pixels under half covered take the colour around them (pull-push over mipmaps of
+  the picture premultiplied by its coverage). Measured on Beltane with a green clear colour:
+  up to 1227 pixels a picture before, 0 after (one picture: a column at the right edge). Not
+  unmixed with the clear colour: the cars' soft edges are drawn before the track, their
+  coverage below 1 without the clear colour in them. Also fixed: the glow mask was never
+  cleared (a flush leaves only the colour as draw buffer)
 - [ ] widescreen
 - [x] gamepad (src/pad.rs): winmm joysticks from the pads (framework); POD's "Wheel" (Options,
   Controls, the steering wheel) steers with the left stick and takes RT as gas, LT as brake,
