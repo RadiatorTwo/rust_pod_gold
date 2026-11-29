@@ -18,6 +18,12 @@ pub fn pages() -> Vec<Page> {
                 options::anti_aliasing(),
                 options::textures(),
                 options::frame_rate_display(),
+                Row::on_off(
+                    "Sub-pixel geometry",
+                    "Polygons at their exact place; off: the original's whole pixels (they wobble)",
+                    || crate::subpixel::SUBPIXEL.get(),
+                    |on| crate::subpixel::SUBPIXEL.set(on),
+                ),
             ],
         },
         Page {

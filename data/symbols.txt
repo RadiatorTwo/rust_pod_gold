@@ -40,3 +40,13 @@
 0x669440 cars  8 records of 0xb0: +0 the player record (0x6656a0 + i*0x558: place 16.16 at +0, rotation at +0x60), +4 the drawn group (rotation at +0x48, place at +0x6c), +0x4c place
 0x6699c0 views  per view 0xd4: camera place at +4, rotation (16.16) at +0x10
 0x4fc384 race_time  sum of the steps (1/65 ms)
+0x4db97c project  screen x, y of n vertices (eax X, ebx Y, esi z, out edi x, edx y): x = cx - X * f/z, f/z from mantissa tables, rounded to whole pixels by a double store with 1.5 * 2^68 added; hooked (subpixel.rs: the exact places)
+0x546380 view_centre  doubles x, y: 1.5 * 2^68 + centre * 65536
+0x546358 near_z  vertices nearer are not projected (also patched into 0x4db9a2)
+0x57bf5c recip_x  f/z * 65536 per 10-bit mantissa of z (x; 0x57cf5c for y)
+0x4ee4e8 screen_tables  pointers to f32 tables pixel -> Glide x (+4: y); [0x656204], [0x656208] the view's offset
+0x488a14 polygon_draw  by the shading mode [0x699e68] one of the fill functions 0x486ca4..0x4886d4 (whole-pixel records of 0x2c: x, y, ..., z at +0x20; Glide oow = 65536 / z), clipping 0x499be4
+0x48d774 sky  the sky's polygons: 3D, clipped at depth 12000, projected in 16.16 to whole pixels (x 0x48df1c, y 0x48df74), clamped to the view, clipped by 1/depth, drawn by 0x49b088; frame: points +0xb00, count +0xc74, axes +0xbd8/+0xbe4, depth axis ptr +0xc4c, f/centre +0xc38..+0xc44 (subpixel.rs)
+0x499be4 clip_view  Sutherland-Hodgman on whole pixels against [0x6561f4] left, right, top, bottom; records of 0x2c in place, new count in eax; hooked (subpixel.rs)
+0x4daa46 scale_vector  esi *= eax (16.16, in place); hooked for the sky (subpixel.rs)
+0x4da7ed vector_length  of eax (table square root); hooked for the sky's depth (subpixel.rs)

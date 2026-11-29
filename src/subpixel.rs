@@ -1,0 +1,412 @@
+//! Polygons without the wobble. POD projects its vertices to whole pixels: 0x4db97c computes
+//! x = cx - X * f / z as a double and keeps only the whole part (a store with 1.5 * 2^68 added,
+//! the low dword is the pixel), and its 1/z comes from a table of 1024 mantissas. The game's
+//! polygon code (clipping 0x499be4, the fill functions 0x486ca4..0x48a828, through 0x488a14)
+//! works with these whole pixels and gives Glide x = offset + table[x]: every vertex jumps from
+//! pixel to pixel as the camera moves, the polygons wobble (as on a PlayStation). The sky
+//! (0x48d774, drawn by 0x49b088) does the same in 16.16 fixed point.
+//!
+//! The setting `SubpixelGeometry` (F10, Display, on by default) gives Glide the exact places:
+//!
+//! - After the game's projection the exact place of each vertex is noted (f / z exact, the
+//!   fraction kept). A vertex Glide gets at one of these whole pixels with the same z (its oow
+//!   is 65536 / z) is drawn at the exact place. The game draws an object's polygons right after
+//!   projecting it, so only the last projection's places are kept.
+//! - The clipping (at the view's edges) makes new vertices on the edges, interpolated between
+//!   whole pixels. Each lies on an edge of the polygon it got: it is put where the exact edge
+//!   crosses the view's edge. The game draws each polygon right after clipping it.
+//! - The sky: 0x49b088 draws one polygon of it; its points (3D, in 0x48d774's frame) and the
+//!   view's axes are still there, so their exact places are computed again, and the vertices
+//!   the sky's own clipping (by depth) made are interpolated between them as the game does.
+
+use recomp::rt::{Cpu, EAX, EBP, EBX, ECX, EDI, EDX, ESI, ESP, call_original};
+use recomp::ver::Us;
+use std::sync::Mutex;
+use win32::platform::mem;
+use win32::platform::setting::Setting;
+
+/// The projection: eax X, ebx Y, esi z (arrays of i32), edi and edx the screen's x and y (out),
+/// ecx the count.
+pub const PROJECT: Us = Us(0x4db97c);
+/// The clipping to the view: eax the vertices (records of 0x2c, in place), edx their count;
+/// gives the new count.
+pub const CLIP: Us = Us(0x499be4);
+/// One polygon of the sky: eax the count, ebx the vertices (records of 0x2c).
+pub const SKY_DRAW: Us = Us(0x49b088);
+/// Where 0x48d774 calls `SKY_DRAW` (its return address).
+const SKY_CALL_RETURN: Us = Us(0x48e3b7);
+/// Scales a vector (esi) by eax in place. 0x48d774 calls it right after projecting each point
+/// of a sky polygon (ebp: the point's record's offset), with the point still as projected (in
+/// both of its ways: the second one changes the points afterwards).
+pub const SCALE_VECTOR: Us = Us(0x4daa46);
+const SKY_PROJECTED_RETURNS: [Us; 2] = [Us(0x48e00c), Us(0x48e58f)];
+/// A vector's length (eax: the vector); 0x48d774 calls it for each sky point (ebp: its
+/// record's offset) and keeps the length >> 15 as the record's depth (+0x20).
+pub const VECTOR_LENGTH: Us = Us(0x4da7ed);
+const SKY_DEPTH_RETURN: Us = Us(0x48e08f);
+
+/// The view's centre (x, y) as doubles: 1.5 * 2^68 + centre * 65536.
+const CENTRE: Us = Us(0x546380);
+/// Vertices nearer than this are not projected.
+const NEAR: Us = Us(0x546358);
+/// The game's f / z for x and y: per 10-bit mantissa of z.
+const RECIP_X: Us = Us(0x57bf5c);
+const RECIP_Y: Us = Us(0x57cf5c);
+/// Pointers to the f32 tables Glide's x and y are taken from (per whole pixel).
+const SCREEN_X: Us = Us(0x4ee4e8);
+const SCREEN_Y: Us = Us(0x4ee4ec);
+/// The view's place on the screen (x, y; i32), added to the tables' values.
+const VIEW_OFFSET: Us = Us(0x656204);
+/// The view's edges (whole pixels): left, right, top, bottom.
+const VIEW_EDGES: Us = Us(0x6561f4);
+
+/// The sky's vertices before its clipping: records of 0x2c (x, y at +0, depth at +0x20).
+const SKY_PROJECTED: Us = Us(0x647680);
+/// In 0x48d774's frame (its esp): the polygon's point count, the view's depth axis (a
+/// pointer), its x and y axes, the focal lengths and the centre.
+const SKY_COUNT: u32 = 0xc74;
+const SKY_DEPTH_AXIS: u32 = 0xc4c;
+const SKY_X_AXIS: u32 = 0xbd8;
+const SKY_Y_AXIS: u32 = 0xbe4;
+const SKY_FX: u32 = 0xc38;
+const SKY_CX: u32 = 0xc3c;
+const SKY_FY: u32 = 0xc40;
+const SKY_CY: u32 = 0xc44;
+
+/// A vertex record of the polygon code.
+const RECORD: u32 = 0x2c;
+
+/// 1.5 * 2^68: added before the store, its low dword is then the value / 65536, rounded.
+const ROUND: f64 = 1.5 * (1u128 << 68) as f64;
+
+/// Vertices at their exact place (off: the original's whole pixels).
+pub static SUBPIXEL: Setting = Setting::new("SubpixelGeometry", "SUBPIXEL", true);
+
+/// A vertex with its exact place: Glide's x and y as the game gives them (the bits, for
+/// searching), its z (None: any) and how far the exact place is from them.
+#[derive(Clone, Copy)]
+struct Fine {
+    key: u64,
+    z: Option<i32>,
+    dx: f32,
+    dy: f32,
+}
+
+/// The last projection's vertices, by key.
+static PROJECTED: Mutex<Vec<Fine>> = Mutex::new(Vec::new());
+/// The vertices of the polygon drawn now that the clipping made (or the sky's).
+static POLYGON: Mutex<Vec<Fine>> = Mutex::new(Vec::new());
+/// A point of the sky polygon: its record's whole pixels and depth, and its exact place.
+#[derive(Clone, Copy, Default)]
+struct SkyPoint {
+    at: (i32, i32),
+    z: i32,
+    exact: (f64, f64),
+}
+
+/// The sky polygon's points, by record (0x48d774 clips them afterwards, over their records).
+static SKY: Mutex<Vec<SkyPoint>> = Mutex::new(Vec::new());
+
+fn key(x: f32, y: f32) -> u64 {
+    (x.to_bits() as u64) << 32 | y.to_bits() as u64
+}
+
+fn rd_i32(a: u32) -> i32 {
+    mem().rd32(a) as i32
+}
+
+fn rd_f64(a: u32) -> f64 {
+    let m = mem();
+    f64::from_bits(m.rd32(a) as u64 | (m.rd32(a + 4) as u64) << 32)
+}
+
+fn rd_f32(a: u32) -> f32 {
+    f32::from_bits(mem().rd32(a))
+}
+
+/// Glide's x and y for a whole pixel (None: beyond the tables).
+fn screen(px: i32, py: i32) -> Option<(f32, f32)> {
+    if !(0..1024).contains(&px) || !(0..1024).contains(&py) {
+        return None;
+    }
+    let m = mem();
+    Some((
+        rd_i32(VIEW_OFFSET.at()) as f32 + rd_f32(m.rd32(SCREEN_X.at()) + 4 * px as u32),
+        rd_i32(VIEW_OFFSET.at() + 4) as f32 + rd_f32(m.rd32(SCREEN_Y.at()) + 4 * py as u32),
+    ))
+}
+
+/// A vertex at whole pixel (px, py) is at (x, y).
+fn fine(px: i32, py: i32, z: Option<i32>, (x, y): (f64, f64)) -> Option<Fine> {
+    let (gx, gy) = screen(px, py)?;
+    Some(Fine {
+        key: key(gx, gy),
+        z,
+        dx: (x - px as f64) as f32,
+        dy: (y - py as f64) as f32,
+    })
+}
+
+/// The game's f / z (* 65536) from its table: the exponent of z negated, the mantissa looked up.
+fn table_recip(table: u32, z: i32) -> f64 {
+    let b = (z as f32).to_bits();
+    let e = (b & 0x7f80_0000).wrapping_neg();
+    let m = mem().rd32(table + ((b & 0x7f_ffff) >> 13) * 4);
+    f32::from_bits(e.wrapping_add(m)) as f64
+}
+
+/// f (* 65536) of a table: z in the middle of the first mantissa's range.
+fn focal(table: u32) -> f64 {
+    let z = (1 << 20) + (1 << 9);
+    table_recip(table, z) * z as f64
+}
+
+pub fn project(c: &mut Cpu) {
+    let (xs, ys, zs, out_x, out_y, n) =
+        (c.r[EAX], c.r[EBX], c.r[ESI], c.r[EDI], c.r[EDX], c.r[ECX]);
+    call_original(c, PROJECT.at());
+    let mut last = PROJECTED.lock().unwrap();
+    last.clear();
+    POLYGON.lock().unwrap().clear();
+    if !SUBPIXEL.get() {
+        return;
+    }
+    let (cx, cy) = (
+        rd_f64(CENTRE.at()) - ROUND,
+        rd_f64(CENTRE.at() + 8) - ROUND,
+    );
+    let (fx, fy) = (focal(RECIP_X.at()), focal(RECIP_Y.at()));
+    let near = rd_i32(NEAR.at());
+    for i in 0..n {
+        let z = rd_i32(zs + 4 * i);
+        if z < near || z <= 0 {
+            continue;
+        }
+        let x = (cx - rd_i32(xs + 4 * i) as f64 * fx / z as f64) / 65536.0;
+        let y = (cy - rd_i32(ys + 4 * i) as f64 * fy / z as f64) / 65536.0;
+        let (px, py) = (rd_i32(out_x + 4 * i), rd_i32(out_y + 4 * i));
+        last.extend(fine(px, py, Some(z), (x, y)));
+    }
+    last.sort_unstable_by_key(|p| p.key);
+}
+
+/// The last projection's vertices at Glide's (x, y), the one with z first.
+fn projected_at(last: &[Fine], k: u64, z: f64) -> impl Iterator<Item = (f64, &Fine)> {
+    let first = last.partition_point(|p| p.key < k);
+    last[first..]
+        .iter()
+        .take_while(move |p| p.key == k)
+        .map(move |p| (p.z.map_or(f64::MAX, |pz| (pz as f64 - z).abs()), p))
+}
+
+/// The exact place of a vertex record (whole pixels x, y at +0, z at +0x20 before the
+/// clipping): from the last projection, else its whole pixels.
+fn exact_record(last: &[Fine], r: u32) -> (f64, f64) {
+    let (px, py) = (rd_i32(r), rd_i32(r + 4));
+    let whole = (px as f64, py as f64);
+    let Some((gx, gy)) = screen(px, py) else {
+        return whole;
+    };
+    projected_at(last, key(gx, gy), rd_i32(r + 0x20) as f64)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(whole, |(_, p)| (px as f64 + p.dx as f64, py as f64 + p.dy as f64))
+}
+
+pub fn clip(c: &mut Cpu) {
+    let (records, n) = (c.r[EAX], c.r[EDX]);
+    if !SUBPIXEL.get() {
+        call_original(c, CLIP.at());
+        return;
+    }
+    let corners: Vec<(i32, i32)> = (0..n)
+        .map(|i| (rd_i32(records + i * RECORD), rd_i32(records + i * RECORD + 4)))
+        .collect();
+    let exact: Vec<(f64, f64)> = {
+        let last = PROJECTED.lock().unwrap();
+        (0..n).map(|i| exact_record(&last, records + i * RECORD)).collect()
+    };
+    call_original(c, CLIP.at());
+    let count = c.r[EAX];
+    let edges = view_edges();
+    let mut polygon = POLYGON.lock().unwrap();
+    polygon.clear();
+    for i in 0..count.min(64) {
+        let r = records + i * RECORD;
+        let (px, py) = (rd_i32(r), rd_i32(r + 4));
+        if corners.contains(&(px, py)) {
+            continue;
+        }
+        if let Some(p) = on_view_edge(&exact, (px, py), edges) {
+            polygon.extend(fine(px, py, None, p));
+        }
+    }
+}
+
+/// A vertex the clipping made at whole pixel `p`: where the exact polygon's edge crosses the
+/// view's edge it lies on (None: on none, or in a corner).
+fn on_view_edge(exact: &[(f64, f64)], p: (i32, i32), [l, r, t, b]: [i32; 4]) -> Option<(f64, f64)> {
+    let on_x = p.0 == l || p.0 == r;
+    let on_y = p.1 == t || p.1 == b;
+    if on_x == on_y {
+        return None;
+    }
+    // along the edge: the coordinate that is fixed (x or y) and the other one
+    let (fixed, along, lo, hi) = if on_x {
+        (p.0 as f64, p.1 as f64, t as f64, b as f64)
+    } else {
+        (p.1 as f64, p.0 as f64, l as f64, r as f64)
+    };
+    let split = |q: (f64, f64)| if on_x { q } else { (q.1, q.0) };
+    let n = exact.len();
+    (0..n)
+        .filter_map(|i| {
+            let (a, b) = (split(exact[i]), split(exact[(i + 1) % n]));
+            if (a.0 - fixed) * (b.0 - fixed) > 0.0 || a.0 == b.0 {
+                return None;
+            }
+            let o = a.1 + (fixed - a.0) / (b.0 - a.0) * (b.1 - a.1);
+            Some(((o - along).abs(), o.clamp(lo, hi)))
+        })
+        .filter(|&(d, _)| d < 2.0)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, o)| if on_x { (fixed, o) } else { (o, fixed) })
+}
+
+/// A point of a sky polygon projected (`SCALE_VECTOR`): its exact place.
+pub fn sky_point(c: &mut Cpu) {
+    let back = mem().rd32(c.r[ESP]);
+    if SUBPIXEL.get() && SKY_PROJECTED_RETURNS.iter().any(|r| r.at() == back) {
+        let k = (c.r[EBP] / RECORD) as usize;
+        if k < 16 {
+            let mut sky = SKY.lock().unwrap();
+            if sky.len() <= k {
+                sky.resize(k + 1, SkyPoint::default());
+            }
+            let r = SKY_PROJECTED.at() + c.r[EBP];
+            sky[k] = SkyPoint {
+                at: (rd_i32(r), rd_i32(r + 4)),
+                z: 0,
+                exact: sky_place(c.r[ESP] + 4, c.r[ESI]),
+            };
+        }
+    }
+    call_original(c, SCALE_VECTOR.at());
+}
+
+/// A sky point's depth (`VECTOR_LENGTH`): noted with it.
+pub fn sky_depth(c: &mut Cpu) {
+    let back = mem().rd32(c.r[ESP]);
+    call_original(c, VECTOR_LENGTH.at());
+    if SUBPIXEL.get() && back == SKY_DEPTH_RETURN.at() {
+        let k = (c.r[EBP] / RECORD) as usize;
+        if let Some(p) = SKY.lock().unwrap().get_mut(k) {
+            p.z = c.r[EAX] as i32 >> 15;
+        }
+    }
+}
+
+fn dot(a: u32, b: u32) -> f64 {
+    (0..3)
+        .map(|k| rd_i32(a + 4 * k) as f64 * rd_i32(b + 4 * k) as f64)
+        .sum()
+}
+
+/// Where 0x48d774 (its esp `frame`) projects point `v`, exact (clamped to the view as it does).
+fn sky_place(frame: u32, v: u32) -> (f64, f64) {
+    let depth = dot(v, mem().rd32(frame + SKY_DEPTH_AXIS));
+    let [l, r, t, b] = view_edges();
+    let axis = |a: u32, f: u32, cx: u32, lo: i32, hi: i32| {
+        let ratio = dot(v, frame + a) / depth;
+        (rd_i32(frame + cx) as f64 - ratio * rd_i32(frame + f) as f64 / 65536.0)
+            .clamp(lo as f64, hi as f64)
+    };
+    (
+        axis(SKY_X_AXIS, SKY_FX, SKY_CX, l, r),
+        axis(SKY_Y_AXIS, SKY_FY, SKY_CY, t, b),
+    )
+}
+
+fn view_edges() -> [i32; 4] {
+    std::array::from_fn(|k| rd_i32(VIEW_EDGES.at() + 4 * k as u32))
+}
+
+pub fn sky_draw(c: &mut Cpu) {
+    let (n, records) = (c.r[EAX], c.r[EBX]);
+    let ours = SUBPIXEL.get() && mem().rd32(c.r[ESP]) == SKY_CALL_RETURN.at();
+    if ours {
+        let p = sky_vertices(c.r[ESP] + 4, records, n);
+        *POLYGON.lock().unwrap() = p;
+    }
+    call_original(c, SKY_DRAW.at());
+    if ours {
+        POLYGON.lock().unwrap().clear();
+    }
+}
+
+/// The sky polygon's vertices with their exact places.
+fn sky_vertices(frame: u32, records: u32, n: u32) -> Vec<Fine> {
+    let sky = SKY.lock().unwrap();
+    let count = (mem().rd32(frame + SKY_COUNT) as usize).min(sky.len());
+    let source = &sky[..count];
+    let mut out = Vec::new();
+    for i in 0..n.min(32) {
+        let r = records + i * RECORD;
+        let (at, z) = ((rd_i32(r), rd_i32(r + 4)), rd_i32(r + 0x20));
+        let place = match source.iter().find(|s| s.at == at && s.z == z) {
+            Some(s) => Some(s.exact),
+            None => sky_clipped(source, at, z),
+        };
+        if let Some(p) = place {
+            out.extend(fine(at.0, at.1, None, p));
+        }
+    }
+    out
+}
+
+/// A vertex the sky's clipping (by depth) made: interpolated between the exact places of the
+/// edge it lies on, as the game interpolates the whole pixels (by 1 / depth).
+fn sky_clipped(source: &[SkyPoint], at: (i32, i32), z: i32) -> Option<(f64, f64)> {
+    let n = source.len();
+    (0..n)
+        .filter_map(|i| {
+            let (a, b) = (source[i], source[(i + 1) % n]);
+            if a.z == b.z || a.z <= 0 || b.z <= 0 || z <= 0 || (a.z - z) as i64 * (b.z - z) as i64 > 0 {
+                return None;
+            }
+            // in 1 / depth, as the game clips
+            let w = |z: i32| 1.0 / z as f64;
+            let t = (w(z) - w(a.z)) / (w(b.z) - w(a.z));
+            let lerp = |u: f64, v: f64| u + (v - u) * t;
+            let whole = (
+                lerp(a.at.0 as f64, b.at.0 as f64),
+                lerp(a.at.1 as f64, b.at.1 as f64),
+            );
+            let d = (whole.0 - at.0 as f64).abs() + (whole.1 - at.1 as f64).abs();
+            Some((d, (lerp(a.exact.0, b.exact.0), lerp(a.exact.1, b.exact.1))))
+        })
+        .filter(|&(d, _)| d < 3.0)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, p)| p)
+}
+
+/// Glide's vertex (`GlideExt::vertex`): its exact place if known.
+pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
+    let k = key(x, y);
+    let found = {
+        let last = PROJECTED.lock().unwrap();
+        let z = if oow > 0.0 { 65536.0 / oow as f64 } else { -1.0 };
+        // oow is an f32: z to about 1e-7 of it
+        projected_at(&last, k, z)
+            .filter(|&(d, _)| d <= 1.0 + z * 1e-6)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, p)| *p)
+    };
+    let found = found.or_else(|| POLYGON.lock().unwrap().iter().find(|p| p.key == k).copied());
+    found.map(|p| (x + p.dx, y + p.dy))
+}
+
+/// A picture is done: nothing of it stays for the next (menus draw at the same places).
+pub fn picture_done() {
+    PROJECTED.lock().unwrap().clear();
+    POLYGON.lock().unwrap().clear();
+}
