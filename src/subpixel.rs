@@ -94,8 +94,10 @@ struct Fine {
 
 /// The last projection's vertices, by key.
 static PROJECTED: Mutex<Vec<Fine>> = Mutex::new(Vec::new());
-/// The vertices of the polygon drawn now that the clipping made (or the sky's).
-static POLYGON: Mutex<Vec<Fine>> = Mutex::new(Vec::new());
+/// The vertices of the polygon drawn now that the clipping made (or the sky's), with their oow
+/// as the clipping interpolated it (NaN: not known). Two of them can lie on the same whole
+/// pixel (a thin polygon at the view's edge); the oow tells them apart.
+static POLYGON: Mutex<Vec<(Fine, f32)>> = Mutex::new(Vec::new());
 /// A point of the sky polygon: its record's whole pixels and depth, and its exact place.
 #[derive(Clone, Copy, Default)]
 struct SkyPoint {
@@ -229,51 +231,235 @@ pub fn clip(c: &mut Cpu) {
         let last = PROJECTED.lock().unwrap();
         (0..n).map(|i| exact_record(&last, records + i * RECORD)).collect()
     };
+    let attributes: Vec<Attributes> = (0..n)
+        .map(|i| Attributes::read(records + i * RECORD))
+        .collect();
+    let flags = c.r[EBX];
     call_original(c, CLIP.at());
     let count = c.r[EAX];
     let edges = view_edges();
-    let mut polygon = POLYGON.lock().unwrap();
-    polygon.clear();
+    // the vertices the clipping made, by the view's edge they lie on
+    let mut made: Vec<(Side, u32, f64)> = Vec::new();
     for i in 0..count.min(64) {
         let r = records + i * RECORD;
         let (px, py) = (rd_i32(r), rd_i32(r + 4));
         if corners.contains(&(px, py)) {
             continue;
         }
-        if let Some(p) = on_view_edge(&exact, (px, py), edges) {
-            polygon.extend(fine(px, py, None, p));
+        if let Some((side, along)) = Side::of((px, py), edges) {
+            made.push((side, r, along));
+        }
+    }
+    let mut polygon = POLYGON.lock().unwrap();
+    polygon.clear();
+    let mut sides: Vec<Side> = Vec::new();
+    for m in &made {
+        if !sides.contains(&m.0) {
+            sides.push(m.0);
+        }
+    }
+    for side in sides {
+        let on: Vec<(u32, f64)> = made
+            .iter()
+            .filter(|m| m.0 == side)
+            .map(|m| (m.1, m.2))
+            .collect();
+        let crossings = side.crossings(&corners, &exact);
+        // As many as the polygon's edges crossing there (a few): each to one, the way where
+        // the oow the game interpolated for them is nearest the edges' (in a thin polygon two
+        // crossings lie within a pixel or two, even on the same whole pixel: the nearest
+        // place took one twice, a crack along a track's edge, flickering). Else each the
+        // nearest.
+        let pairs: Vec<(u32, Crossing)> = if on.len() == crossings.len() && on.len() <= 4 {
+            let cost = |v: &(u32, f64), c: &Crossing| {
+                let theirs = rd_f32(v.0 + 0x10) as f64;
+                let ours = attributes[c.from].lerp(&attributes[c.to], c.t).f[0] as f64;
+                ((theirs - ours) / ours.abs().max(1e-9)).abs() + (c.whole - v.1).abs() * 1e-3
+            };
+            let best = permutations(on.len())
+                .into_iter()
+                .min_by(|a, b| {
+                    let total = |p: &Vec<usize>| -> f64 {
+                        p.iter()
+                            .enumerate()
+                            .map(|(k, &m)| cost(&on[k], &crossings[m]))
+                            .sum()
+                    };
+                    total(a).total_cmp(&total(b))
+                })
+                .unwrap_or_default();
+            best.iter()
+                .enumerate()
+                .map(|(k, &m)| (on[k].0, crossings[m]))
+                .collect()
+        } else {
+            on.iter()
+                .filter_map(|&(r, along)| {
+                    crossings
+                        .iter()
+                        .filter(|c| (c.whole - along).abs() < 2.0)
+                        .min_by(|a, b| (a.whole - along).abs().total_cmp(&(b.whole - along).abs()))
+                        .map(|&c| (r, c))
+                })
+                .collect()
+        };
+        for (r, c) in pairs {
+            let (px, py) = (rd_i32(r), rd_i32(r + 4));
+            let at = attributes[c.from].lerp(&attributes[c.to], c.t);
+            at.write(r, flags);
+            polygon.extend(fine(px, py, None, side.place(c.exact)).map(|f| (f, at.f[0])));
         }
     }
 }
 
-/// A vertex the clipping made at whole pixel `p`: where the exact polygon's edge crosses the
-/// view's edge it lies on (None: on none, or in a corner).
-fn on_view_edge(exact: &[(f64, f64)], p: (i32, i32), [l, r, t, b]: [i32; 4]) -> Option<(f64, f64)> {
-    let on_x = p.0 == l || p.0 == r;
-    let on_y = p.1 == t || p.1 == b;
-    if on_x == on_y {
-        return None;
+/// Every order of 0..n.
+fn permutations(n: usize) -> Vec<Vec<usize>> {
+    if n == 0 {
+        return vec![Vec::new()];
     }
-    // along the edge: the coordinate that is fixed (x or y) and the other one
-    let (fixed, along, lo, hi) = if on_x {
-        (p.0 as f64, p.1 as f64, t as f64, b as f64)
-    } else {
-        (p.1 as f64, p.0 as f64, l as f64, r as f64)
-    };
-    let split = |q: (f64, f64)| if on_x { q } else { (q.1, q.0) };
-    let n = exact.len();
-    (0..n)
-        .filter_map(|i| {
-            let (a, b) = (split(exact[i]), split(exact[(i + 1) % n]));
-            if (a.0 - fixed) * (b.0 - fixed) > 0.0 || a.0 == b.0 {
-                return None;
-            }
-            let o = a.1 + (fixed - a.0) / (b.0 - a.0) * (b.1 - a.1);
-            Some(((o - along).abs(), o.clamp(lo, hi)))
+    let mut out = Vec::new();
+    for p in permutations(n - 1) {
+        for k in 0..=p.len() {
+            let mut q = p.clone();
+            q.insert(k, n - 1);
+            out.push(q);
+        }
+    }
+    out
+}
+
+/// One of the view's edges: x (true) or y fixed at a whole pixel, and the range along it.
+#[derive(Clone, Copy, PartialEq)]
+struct Side {
+    on_x: bool,
+    fixed: f64,
+    lo: f64,
+    hi: f64,
+}
+
+/// Where an edge of the polygon (from corner `from` to `to`, `t` of the way) crosses a side of
+/// the view: along it, at the corners' whole pixels and at their exact places.
+#[derive(Clone, Copy)]
+struct Crossing {
+    whole: f64,
+    exact: f64,
+    from: usize,
+    to: usize,
+    t: f64,
+}
+
+impl Side {
+    /// The side whole pixel `p` lies on, and how far along it (None: on none, or in a corner).
+    fn of(p: (i32, i32), [l, r, t, b]: [i32; 4]) -> Option<(Side, f64)> {
+        let on_x = p.0 == l || p.0 == r;
+        let on_y = p.1 == t || p.1 == b;
+        if on_x == on_y {
+            return None;
+        }
+        Some(if on_x {
+            let side = Side {
+                on_x,
+                fixed: p.0 as f64,
+                lo: t as f64,
+                hi: b as f64,
+            };
+            (side, p.1 as f64)
+        } else {
+            let side = Side {
+                on_x,
+                fixed: p.1 as f64,
+                lo: l as f64,
+                hi: r as f64,
+            };
+            (side, p.0 as f64)
         })
-        .filter(|&(d, _)| d < 2.0)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, o)| if on_x { (fixed, o) } else { (o, fixed) })
+    }
+
+    /// (fixed, along) of a point.
+    fn split(&self, q: (f64, f64)) -> (f64, f64) {
+        if self.on_x { q } else { (q.1, q.0) }
+    }
+
+    /// A place along the side as a point.
+    fn place(&self, along: f64) -> (f64, f64) {
+        if self.on_x {
+            (self.fixed, along)
+        } else {
+            (along, self.fixed)
+        }
+    }
+
+    /// Where the edge from a to b crosses the side, and how far from a (None: it does not).
+    fn cross(&self, a: (f64, f64), b: (f64, f64)) -> Option<(f64, f64)> {
+        let (a, b) = (self.split(a), self.split(b));
+        if (a.0 - self.fixed) * (b.0 - self.fixed) > 0.0 || a.0 == b.0 {
+            return None;
+        }
+        let t = (self.fixed - a.0) / (b.0 - a.0);
+        Some((a.1 + t * (b.1 - a.1), t))
+    }
+
+    /// The polygon's edges that cross the side, in order along it.
+    fn crossings(&self, corners: &[(i32, i32)], exact: &[(f64, f64)]) -> Vec<Crossing> {
+        let whole = |q: (i32, i32)| (q.0 as f64, q.1 as f64);
+        let n = exact.len().min(corners.len());
+        let mut out: Vec<Crossing> = (0..n)
+            .filter_map(|from| {
+                let to = (from + 1) % n;
+                let (w, _) = self.cross(whole(corners[from]), whole(corners[to]))?;
+                let (o, t) = self.cross(exact[from], exact[to])?;
+                Some(Crossing {
+                    whole: w,
+                    exact: o.clamp(self.lo, self.hi),
+                    from,
+                    to,
+                    t,
+                })
+            })
+            .collect();
+        out.sort_by(|a, b| a.exact.total_cmp(&b.exact));
+        out
+    }
+}
+
+/// What the clipping interpolates for a new vertex (linearly on the screen, between the two
+/// ends of the edge it lies on): +0x10, and with flag 0x40 +0x14 and +0x18 (f32: the texture's
+/// coordinates and depth over w), with flag 0x20 +0x1c (16.16: the light).
+#[derive(Clone, Copy)]
+struct Attributes {
+    f: [f32; 3],
+    light: i32,
+}
+
+impl Attributes {
+    fn read(r: u32) -> Attributes {
+        Attributes {
+            f: std::array::from_fn(|k| rd_f32(r + 0x10 + 4 * k as u32)),
+            light: rd_i32(r + 0x1c),
+        }
+    }
+
+    fn lerp(&self, b: &Attributes, t: f64) -> Attributes {
+        Attributes {
+            f: std::array::from_fn(|k| {
+                (self.f[k] as f64 + (b.f[k] as f64 - self.f[k] as f64) * t) as f32
+            }),
+            light: (self.light as f64 + (b.light as f64 - self.light as f64) * t).round() as i32,
+        }
+    }
+
+    /// Into a vertex record, the parts the clipping wrote by `flags` (its ebx).
+    fn write(&self, r: u32, flags: u32) {
+        let m = mem();
+        m.wr32(r + 0x10, self.f[0].to_bits());
+        if flags & 0x40 != 0 {
+            m.wr32(r + 0x14, self.f[1].to_bits());
+            m.wr32(r + 0x18, self.f[2].to_bits());
+        }
+        if flags & 0x20 != 0 {
+            m.wr32(r + 0x1c, self.light as u32);
+        }
+    }
 }
 
 /// A point of a sky polygon projected (`SCALE_VECTOR`): its exact place.
@@ -351,7 +537,7 @@ pub fn sky_draw(c: &mut Cpu) {
 }
 
 /// The sky polygon's vertices with their exact places.
-fn sky_vertices(frame: u32, records: u32, n: u32) -> Vec<Fine> {
+fn sky_vertices(frame: u32, records: u32, n: u32) -> Vec<(Fine, f32)> {
     let sky = SKY.lock().unwrap();
     let count = (mem().rd32(frame + SKY_COUNT) as usize).min(sky.len());
     let mut clipped = SKY_CLIPPED.lock().unwrap();
@@ -367,7 +553,7 @@ fn sky_vertices(frame: u32, records: u32, n: u32) -> Vec<Fine> {
             }),
         };
         if let Some(p) = place {
-            out.extend(fine(at.0, at.1, None, p));
+            out.extend(fine(at.0, at.1, None, p).map(|f| (f, f32::NAN)));
         }
     }
     out
@@ -413,7 +599,38 @@ pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, p)| *p)
     };
-    let found = found.or_else(|| POLYGON.lock().unwrap().iter().find(|p| p.key == k).copied());
+    let found = found.or_else(|| {
+        let polygon = POLYGON.lock().unwrap();
+        // the clipping's: by its oow among those near (the game may still move one by a whole
+        // pixel after the clipping, and two may share one), else the sky's by place
+        let near = |p: &&(Fine, f32)| {
+            let (gx, gy) = (
+                f32::from_bits((p.0.key >> 32) as u32),
+                f32::from_bits(p.0.key as u32),
+            );
+            (gx - x).abs() <= 1.5 && (gy - y).abs() <= 1.5
+        };
+        let off = |p: &(Fine, f32)| ((p.1 - oow) / oow).abs();
+        polygon
+            .iter()
+            .filter(|p| !p.1.is_nan())
+            .filter(near)
+            .filter(|p| off(p) < 0.005)
+            .min_by(|a, b| off(a).total_cmp(&off(b)))
+            .or_else(|| polygon.iter().find(|p| p.0.key == k))
+            .map(|p| {
+                // its exact place relative to this vertex
+                let (gx, gy) = (
+                    f32::from_bits((p.0.key >> 32) as u32),
+                    f32::from_bits(p.0.key as u32),
+                );
+                Fine {
+                    dx: gx + p.0.dx - x,
+                    dy: gy + p.0.dy - y,
+                    ..p.0
+                }
+            })
+    });
     found.map(|p| (x + p.dx, y + p.dy))
 }
 

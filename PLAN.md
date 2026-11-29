@@ -52,6 +52,14 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   0x4da7ed, called right after it), its depth clipping interpolated in 1/depth as the game
   does. Measured: every vertex inside the view found; clipping 93 % (the rest corners, exact
   anyway), sky 98 % (a polygon with a point missing stays whole pixels)
+  Clipped vertices: a thin polygon at the view's edge (a track's edge line) has two edges
+  crossing it within a pixel or two, even on one whole pixel. They were matched by place (the
+  nearest crossing, then the whole pixel as key): one took the other's place now and then, a
+  sliver opened along the edge for one picture (flickering in buildings). Now each new vertex
+  of a side is paired one to one with the edges crossing it by the oow the game interpolated
+  (+0x10), the vertex's attributes (+0x10..+0x1c) are interpolated again at the exact crossing
+  (the texture slid by up to a pixel), and Glide's vertex is found by its oow among those near.
+  Checked with a recording replayed six times: no crack (before: in about every other replay)
 - [x] draw distance and detail (src/view.rs): view depth 6000 instead of 800, every sector drawn
   in every view (the track's lists only while drawing), frustum margin doubled, cars always at
   full detail. Measured: clear colour through ~700 pixels a picture before, ~150 after (a face
