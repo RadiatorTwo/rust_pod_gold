@@ -29,6 +29,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::subpixel::VECTOR_LENGTH, crate::subpixel::sky_depth),
         (crate::mixer::MIX, crate::mixer::mix),
         (crate::mixer::CPU_KIND, crate::mixer::cpu_kind),
+        (crate::mixer::SET_EFFECT_MODE, crate::mixer::set_effect_mode),
     ];
     table.iter().map(|&(a, h)| (a.at(), h)).collect()
 }

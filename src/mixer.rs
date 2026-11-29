@@ -21,7 +21,7 @@
 //! The mixer runs on the sound thread, ~100 times a second, 220 frames (22050 Hz, 16-bit
 //! stereo) each time, holding the game's sound mutex [0x4fbd58].
 
-use recomp::rt::{Cpu, EAX, ESI, ESP};
+use recomp::rt::{Cpu, EAX, ESI, ESP, call_original};
 use recomp::ver::Us;
 use std::sync::Mutex;
 use win32::platform::mem;
@@ -37,6 +37,15 @@ pub const CPU_KIND: Us = Us(0x486a10);
 pub fn cpu_kind(c: &mut Cpu) {
     c.r[EAX] = 2;
     c.r[ESP] += 4;
+}
+
+/// The effect mode's setter (eax = 0..6), called by the tracks' sound events of type 12.
+pub const SET_EFFECT_MODE: Us = Us(0x4c5ed8);
+
+/// Notes in the log which mode a track sets.
+pub fn set_effect_mode(c: &mut Cpu) {
+    eprintln!("sound effect mode {}", c.r[EAX]);
+    call_original(c, SET_EFFECT_MODE.at());
 }
 
 /// The voices: from [VOICES_BEGIN] to [VOICES_END], VOICE bytes each.

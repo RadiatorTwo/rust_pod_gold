@@ -65,8 +65,9 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- sound effects (src/mixer.rs): to be listened to (recordings: user). Cheat "effect" (Shift+F1,
-  feature cheats) steps through the modes; Dolby: the game's own option (Options, sound)
+- sound effects (src/mixer.rs): heard (cheat "effect", Shift+F1, feature cheats, steps through
+  the modes) and set by a track in a race (log "sound effect mode 2", then 0); which track sets
+  which mode not yet noted. Dolby: the game's own option (Options, sound)
 - the first logo play goes through DrawDibDraw into the window: draws nothing here (no GDI
   output to the window); the second one is copied by the game and shows
 - the intro's frame picture has single white pixels along its edges: original art or a
