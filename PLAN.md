@@ -86,6 +86,13 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   richest: only it has FINPOD2.AVI and PLAK3DFX.BBM, its own Mirror_Faces and
   ModeCameraDuplex allocations; the D3D one only adds texture shrinking/swapping
   (Texture.swp) and a Gouraud table.
+- The sky's depth clipping cuts a polygon in bands one after another (0x48e1db..), each band's
+  far part again: a vertex of a later band lies between a point and an earlier band's vertex.
+  subpixel.rs keeps the vertices it placed for the next bands (else a gap stayed in the sky).
+- Missing surfaces in the distance (the clear colour flashing through, Beltane straight on): the
+  game never sends them to Glide, also in the original. Not the sub-pixel places, not the
+  pictures in between, not Glide (no culling, no depth clipping). LevelView (bits 6..7 of
+  [0x4ee0e1]) changes nothing in this EXE.
 - Sound effects: the tracks' sound events of type 12 ("lance reverb force N", FIX.MEG) set an
   effect mode 0..6 (0x4c5ed8) in every version. The 3dfx mixer (0x4dc10a) does one echo for any
   mode but 0; the MMX version's (PODMMX 0x4b8f38) has a reverb per mode 1..4, a flanger (5) and

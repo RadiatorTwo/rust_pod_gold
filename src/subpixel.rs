@@ -106,6 +106,10 @@ struct SkyPoint {
 
 /// The sky polygon's points, by record (0x48d774 clips them afterwards, over their records).
 static SKY: Mutex<Vec<SkyPoint>> = Mutex::new(Vec::new());
+/// The vertices the sky's depth clipping made so far for this polygon: it cuts it in bands of
+/// depth one after another (0x48e1db..), each band's far part is cut again, so a vertex of a
+/// later band lies between one of these and a point.
+static SKY_CLIPPED: Mutex<Vec<SkyPoint>> = Mutex::new(Vec::new());
 
 fn key(x: f32, y: f32) -> u64 {
     (x.to_bits() as u64) << 32 | y.to_bits() as u64
@@ -277,6 +281,9 @@ pub fn sky_point(c: &mut Cpu) {
     let back = mem().rd32(c.r[ESP]);
     if SUBPIXEL.get() && SKY_PROJECTED_RETURNS.iter().any(|r| r.at() == back) {
         let k = (c.r[EBP] / RECORD) as usize;
+        if k == 0 {
+            SKY_CLIPPED.lock().unwrap().clear();
+        }
         if k < 16 {
             let mut sky = SKY.lock().unwrap();
             if sky.len() <= k {
@@ -347,14 +354,17 @@ pub fn sky_draw(c: &mut Cpu) {
 fn sky_vertices(frame: u32, records: u32, n: u32) -> Vec<Fine> {
     let sky = SKY.lock().unwrap();
     let count = (mem().rd32(frame + SKY_COUNT) as usize).min(sky.len());
-    let source = &sky[..count];
+    let mut clipped = SKY_CLIPPED.lock().unwrap();
+    let source: Vec<SkyPoint> = sky[..count].iter().chain(clipped.iter()).copied().collect();
     let mut out = Vec::new();
     for i in 0..n.min(32) {
         let r = records + i * RECORD;
         let (at, z) = ((rd_i32(r), rd_i32(r + 4)), rd_i32(r + 0x20));
         let place = match source.iter().find(|s| s.at == at && s.z == z) {
             Some(s) => Some(s.exact),
-            None => sky_clipped(source, at, z),
+            None => sky_clipped(&source, at, z).inspect(|&exact| {
+                clipped.push(SkyPoint { at, z, exact });
+            }),
         };
         if let Some(p) = place {
             out.extend(fine(at.0, at.1, None, p));
@@ -364,12 +374,14 @@ fn sky_vertices(frame: u32, records: u32, n: u32) -> Vec<Fine> {
 }
 
 /// A vertex the sky's clipping (by depth) made: interpolated between the exact places of the
-/// edge it lies on, as the game interpolates the whole pixels (by 1 / depth).
+/// edge it lies on (two of the points, or a point and a vertex an earlier band made), as the
+/// game interpolates the whole pixels (by 1 / depth).
 fn sky_clipped(source: &[SkyPoint], at: (i32, i32), z: i32) -> Option<(f64, f64)> {
     let n = source.len();
     (0..n)
-        .filter_map(|i| {
-            let (a, b) = (source[i], source[(i + 1) % n]);
+        .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+        .filter_map(|(i, j)| {
+            let (a, b) = (source[i], source[j]);
             if a.z == b.z || a.z <= 0 || b.z <= 0 || z <= 0 || (a.z - z) as i64 * (b.z - z) as i64 > 0 {
                 return None;
             }
