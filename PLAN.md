@@ -65,7 +65,10 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- Glide: grAlphaControlsITRGBLighting not implemented
+- fog: WPOD3DFX.EXE barely uses it (grFogTable once, grFogMode four times, menu to race);
+  the D3D version (WPODD3D.EXE / PODD3DX.EXE) has the fog: take it over from there
+- sound effects with reverb and the like: in the software MMX version (PODMMX.EXE); take
+  them over from there
 - the first logo play goes through DrawDibDraw into the window: draws nothing here (no GDI
   output to the window); the second one is copied by the game and shows
 - the intro's frame picture has single white pixels along its edges: original art or a
