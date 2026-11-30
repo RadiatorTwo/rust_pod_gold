@@ -42,11 +42,13 @@
 0x4fc384 race_time  sum of the steps (1/65 ms)
 0x4db97c project  screen x, y of n vertices (eax X, ebx Y, esi z, out edi x, edx y): x = cx - X * f/z, f/z from mantissa tables, rounded to whole pixels by a double store with 1.5 * 2^68 added; hooked (subpixel.rs: the exact places)
 0x546380 view_centre  doubles x, y: 1.5 * 2^68 + centre * 65536
+0x656764 camera  the view drawn: place (16.16) +0, right +0xc, up +0x18, depth +0x24 (world up +z); made by 0x49e1cc (0x41e214 from the player record +0x498..), then 0x41dcb8; the chase camera looks ~25 degrees down (upright.rs levels it)
+0x655eac view_top_bottom  the view's top, bottom (+4) in whole pixels; 0x49cad8 copies them to 0x6561fc; the sky takes its centre and focal from them
 0x546358 near_z  vertices nearer are not projected (also patched into 0x4db9a2)
 0x57bf5c recip_x  f/z * 65536 per 10-bit mantissa of z (x; 0x57cf5c for y)
 0x4ee4e8 screen_tables  pointers to f32 tables pixel -> Glide x (+4: y); [0x656204], [0x656208] the view's offset
 0x488a14 polygon_draw  by the shading mode [0x699e68] one of the fill functions 0x486ca4..0x4886d4 (whole-pixel records of 0x2c: x, y, ..., z at +0x20; Glide oow = 65536 / z), clipping 0x499be4
-0x48d774 sky  the sky's polygons: 3D, clipped at depth 12000, projected in 16.16 to whole pixels (x 0x48df1c, y 0x48df74), clamped to the view, clipped by 1/depth, drawn by 0x49b088; frame: points +0xb00, count +0xc74, axes +0xbd8/+0xbe4, depth axis ptr +0xc4c, f/centre +0xc38..+0xc44 (subpixel.rs)
+0x48d774 sky  the sky's polygons: 3D, clipped at depth 12000, projected in 16.16 to whole pixels (x 0x48df1c, y 0x48df74), clamped to the view, clipped by 1/depth, drawn by 0x49b088; frame: points +0xb00, count +0xc74, axes +0xbd8/+0xbe4, depth axis ptr +0xc4c, f/centre +0xc38..+0xc44 (subpixel.rs); hooked (upright.rs: its centre from [0x655eac]/[0x655eb0], the view's top/bottom, shifted)
 0x499be4 clip_view  Sutherland-Hodgman on whole pixels against [0x6561f4] left, right, top, bottom; records of 0x2c in place, new count in eax; hooked (subpixel.rs)
 0x4daa46 scale_vector  esi *= eax (16.16, in place); hooked for the sky (subpixel.rs)
 0x4da7ed vector_length  of eax (table square root); hooked for the sky's depth (subpixel.rs)
@@ -67,6 +69,6 @@
 0x457c98 frustum  stdcall (dx, dy, dz, radius; 16.16): 0 beyond one of the view's 4 sides (planes 0x661460..); hooked (view.rs: radius x2)
 0x669b74 view_depth  polygons with no vertex nearer are dropped (0x491e34, 0x492838, 0x493160...); 800 in a race (0x4a6634, 0x4987fc), set to 6000 (view.rs)
 0x4269b4 car_draw_lod  per car and view: camera distance |dx|+|dy|+|dz|: full <= 35, [group+0x78] <= 70, [group+0x7c] <= 130, else a sprite; patched to full (view.rs)
-0x4576dc set_projection  eax the field of view (kept in [0x546340]): x scale [0x577110] from the view's width [0x546374] (* 1.2), y scale [0x577114] from its height [0x546378], [0x57711c] = 2^29 * near / x, the tables (0x457500), doubles x over near/depth/far 0x5463b0, 0x546390, 0x5463a0 (y at +8); hooked (wide.rs: Hor+)
+0x4576dc set_projection  eax the field of view (kept in [0x546340]): x scale [0x577110] from the view's width [0x546374] (* 1.2), y scale [0x577114] from its height [0x546378], [0x57711c] = 2^29 * near / x, the tables (0x457500), doubles x over near/depth/far 0x5463b0, 0x546390, 0x5463a0 (y at +8); [0x577120] = 2^29 * near / y; hooked (wide.rs: Hor+ and the field of view, both scales)
 0x457500 projection_tables  eax x scale, edx y scale: integer tables 0x577128.., 0x578a2c.., 0x579840.., 0x57b144..; float x / z 0x57bf5c, y / z 0x57cf5c, 0x57df5c; the centre 0x546380
-0x41dcb8 view_planes  the view's 4 planes 0x661460.. from the half sizes [0x656088] / x scale and [0x65608c] / y scale (via 0x49e1cc every picture)
+0x41dcb8 view_planes  the view's 4 planes 0x661460.. from the half sizes [0x656088] / x scale and [0x65608c] / y scale (via 0x49e1cc every picture); eax the camera (rows at +0xc, +0x18, +0x24); made again for the shifted view (upright.rs)

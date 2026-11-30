@@ -1,6 +1,6 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
-//! resolution, vsync, frame rate limit, pictures, widescreen), the game's language, and Advanced (sub-pixel
-//! geometry, draw distance, car detail, fill gaps). Saved in the
+//! resolution, vsync, frame rate limit, pictures, widescreen), the game's language, and Advanced (field of view, sub-pixel
+//! geometry, upright verticals, draw distance, car detail). Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -25,12 +25,14 @@ pub fn pages() -> Vec<Page> {
         Page {
             title: "Advanced",
             rows: vec![
+                crate::wide::fov_option(),
                 Row::on_off(
                     "Sub-pixel geometry",
                     "Polygons at their exact place; off: the original's whole pixels (they wobble)",
                     || crate::subpixel::SUBPIXEL.get(),
                     |on| crate::subpixel::SUBPIXEL.set(on),
                 ),
+                crate::upright::option(),
                 Row::on_off(
                     "Draw distance",
                     "The whole track drawn far ahead; off: the original's (scenery pops in, gaps)",
@@ -42,12 +44,6 @@ pub fn pages() -> Vec<Page> {
                     "Cars always with their full model; off: simpler ones from a short distance",
                     || crate::view::CAR_DETAIL.get(),
                     |on| crate::view::CAR_DETAIL.set(on),
-                ),
-                Row::on_off(
-                    "Fill gaps",
-                    "Where the track lacks a face, the colour around it; off: the clear colour shows",
-                    || crate::view::FILL_GAPS.get(),
-                    |on| crate::view::FILL_GAPS.set(on),
                 ),
             ],
         },
@@ -67,7 +63,7 @@ pub fn pages() -> Vec<Page> {
 }
 
 /// A REG_DWORD of the game's key, `u32::MAX` in `cache` until read.
-fn dword(cache: &AtomicU32, name: &str, ok: impl Fn(u32) -> bool, default: u32) -> u32 {
+pub fn dword(cache: &AtomicU32, name: &str, ok: impl Fn(u32) -> bool, default: u32) -> u32 {
     let v = cache.load(Ordering::Relaxed);
     if v != u32::MAX {
         return v;
@@ -80,7 +76,7 @@ fn dword(cache: &AtomicU32, name: &str, ok: impl Fn(u32) -> bool, default: u32) 
     v
 }
 
-fn set_dword(cache: &AtomicU32, name: &str, v: u32) {
+pub fn set_dword(cache: &AtomicU32, name: &str, v: u32) {
     cache.store(v, Ordering::Relaxed);
     advapi32::set_value("", name, 4, &v.to_le_bytes());
 }

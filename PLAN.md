@@ -60,20 +60,28 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   (+0x10), the vertex's attributes (+0x10..+0x1c) are interpolated again at the exact crossing
   (the texture slid by up to a pixel), and Glide's vertex is found by its oow among those near.
   Checked with a recording replayed six times: no crack (before: in about every other replay)
+- [x] upright verticals (src/upright.rs, F10 Advanced "Upright verticals": Off, 25..100 %,
+  default 50): the camera turned up about its right axis by that part of its tilt, the
+  picture shifted by whole pixels ([0x546388]; the planes 0x41dcb8 made again, the sky's
+  [0x655eac] shifted), all put back after the view. At 100 % with the original field of view
+  the cars looked much longer (the shift's stretch at the bottom); 50 % with 90 degrees: walls
+  nearly upright, the car in proportion (Beltane)
+- [x] field of view (src/wide.rs, F10 Advanced "Field of view": Original, 110..70 degrees
+  across at 4:3, default 90): POD projects with a focal length of 192 pixels for 640x480,
+  ~118 degrees across, ~100 up and down, its chase camera looking ~25 degrees down. The
+  verticals meet just below the picture (the bottom edge looks ~76 degrees down): in a turn
+  the top swept far more than the bottom, the buildings swam. Both scales are multiplied by
+  the zoom before every race view (with Hor+), [0x57711c]/[0x577120], the tables and the
+  doubles made again. Checked on Beltane, City at 90
 - [x] draw distance and detail (src/view.rs): view depth 6000 instead of 800, every sector drawn
   in every view (the track's lists only while drawing), frustum margin doubled, cars always at
   full detail. Measured: clear colour through ~700 pixels a picture before, ~150 after (a face
   the track lacks). F10, Advanced: "Draw distance", "Car detail" (on; the LOD distances are
   read at run time: `imm_fields`), and "Sub-pixel geometry" moved there
-- [x] gaps filled (src/view.rs, win32 fill.rs, F10 Advanced "Fill gaps", on): Glide writes each
-  pixel's coverage into a third attachment (R8, blended with MAX: opaque 1, blended by alpha
-  the alpha, added light and shadows 0; needs GL 4.0 or ARB_draw_buffers_blend); after each
-  race view, pixels under half covered take the colour around them (pull-push over mipmaps of
-  the picture premultiplied by its coverage). Measured on Beltane with a green clear colour:
-  up to 1227 pixels a picture before, 0 after (one picture: a column at the right edge). Not
-  unmixed with the clear colour: the cars' soft edges are drawn before the track, their
-  coverage below 1 without the clear colour in them. Also fixed: the glow mask was never
-  cleared (a flush leaves only the colour as draw buffer)
+- [-] gaps filled (removed 2026-11-30): the clear colour's pixels took the colour around them
+  (win32 fill.rs, `glide::fill_holes` after each view). With the far draw distance and the
+  narrower field of view hardly any gaps remain; the filling itself made artefacts (smears
+  left and right of the road on Beltane). The framework's code stays (recomp_kit)
 - [x] widescreen (src/wide.rs, F10 Display "Widescreen", on): Hor+. POD projects x and y with
   scales of their own (0x4576dc: x [0x577110], y [0x577114]); in a wide race picture the x
   scale is (4/3) / aspect times the game's, [0x57711c], the tables (0x457500) and the x
@@ -95,6 +103,11 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 - [x] release (tag `v*`): v0.2.0
 
 ## Open
+
+- the buildings' swimming, further ideas (see "field of view" above):
+  - Panini projection (straight verticals, little stretch at the edges, even turns): per
+    vertex, not linear; large polygons near the camera would bend and their textures slide
+    unless cut into smaller ones
 
 - sound effects (src/mixer.rs): heard (cheat "effect", Shift+F1, feature cheats, steps through
   the modes) and set by a track in a race (log "sound effect mode 2", then 0); which track sets

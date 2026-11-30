@@ -13,6 +13,7 @@ mod options;
 mod pad;
 mod pictures;
 mod subpixel;
+mod upright;
 mod view;
 mod wide;
 

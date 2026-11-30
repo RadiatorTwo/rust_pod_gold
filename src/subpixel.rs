@@ -161,6 +161,15 @@ fn table_recip(table: u32, z: i32) -> f64 {
     f32::from_bits(e.wrapping_add(m)) as f64
 }
 
+/// f (* 65536) for x and y.
+pub fn focal_x() -> f64 {
+    focal(RECIP_X.at())
+}
+
+pub fn focal_y() -> f64 {
+    focal(RECIP_Y.at())
+}
+
 /// f (* 65536) of a table: z in the middle of the first mantissa's range.
 fn focal(table: u32) -> f64 {
     let z = (1 << 20) + (1 << 9);
