@@ -35,7 +35,8 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 - Switches (prefix `RUSTPODGOLD_`): `TRACE_API=1` every import call, `TRACE_MSG=1` window
   messages, `WATCH=1` where the game is every 2 s, `SHOT=file.png` screenshots,
   `INPUT="5000:click@320,240 8000:Enter"` scripted input, `RECORD=file.txt` records input,
-  `NO_VIDEO=1`, `WINDOW=1280x960`, `COUNT=file` calls per function.
+  `NO_VIDEO=1`, `WINDOW=1280x960`, `COUNT=file` calls per function, `BACKGROUND=1` (test runs:
+  no start window, the window on the second monitor without taking the focus).
 
 ## Known facts about the game
 
@@ -55,6 +56,7 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 
 - Build: `cargo build --release --workspace` (without `--workspace` rtools stays old).
 - Run: `target/release/rust_pod_gold.exe game_files/POD/WPOD3DFX.EXE`.
+  Test runs always with `RUSTPODGOLD_BACKGROUND=1` (the user keeps working on the main monitor).
 - Into a race (scripted): `RUSTPODGOLD_INPUT="6000:click@250,166 9000:click@190,70
   12000:click@573,427 15000:click@410,436"` (main menu: single player; single race; track OK;
   car OK). The race shows at about 15.5 s.
