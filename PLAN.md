@@ -27,6 +27,8 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   PlayIntroAtStart=1 in Ubi.ini
 - [x] saving and loading
 - [ ] the whole game played through (finishing a race works)
+- [x] the framework's changes in recomp_kit (videos, Indeo 4, MS ADPCM, discovery, Glide's oow,
+  TerminateThread, semaphores...): checked 2026-11-30, recomp_kit has all of them and more
 
 ## 4. Port
 
@@ -112,15 +114,11 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 - sound effects (src/mixer.rs): heard (cheat "effect", Shift+F1, feature cheats, steps through
   the modes) and set by a track in a race (log "sound effect mode 2", then 0); which track sets
   which mode not yet noted. Dolby: the game's own option (Options, sound)
-- the first logo play goes through DrawDibDraw into the window: draws nothing here (no GDI
-  output to the window); the second one is copied by the game and shows
-- the intro's frame picture has single white pixels along its edges: original art or a
-  conversion glitch? (not the video: the picture around it)
-- videos and their sound (Indeo 4, AVIFile frame getter, MS ADPCM, codecs in SYSTEM.INI) to
-  recomp_kit too
-- the discovery changes (crates/recomp/src/discover.rs) and the other new imports go back
-  into recomp_kit (already there: Glide's oow, TerminateThread, semaphores, DirectInput's
-  SetEventNotification, WATCH per thread)
+- the intro's frame picture (DATA\BINARY\VIDEO\PLAK3DFX.BBM) has single pure white pixels
+  along its parts' edges: the game decodes the file itself and writes it into Glide's LFB
+  (0x4a6084: grLfbLock write-only, back buffer, 565, no pixel pipeline, so no chroma key):
+  they are in the original's picture too. Could be filtered (isolated white pixels take their
+  neighbours' colour) if wanted
 
 ## Learned
 
@@ -145,6 +143,10 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   Rt = R - S. mixer.rs replaces the 3dfx mixer with all of it (the FIR's taps are designed at
   start as the MMX version does). The voice records and the sound engine are the same in both.
 
+- The logo is opened twice: the first pass (0x48f9d0 with [0x5b1308] = 0: DrawDibDraw into the
+  window, 2000 frames, no sound) takes ~0.23 s and is never meant to be seen (on a Voodoo the
+  window is not the screen); the second plays it through Glide's LFB with its sound. Nothing
+  to fix.
 - Joysticks: POD reads them with joyGetPosEx (only X, Y and the buttons; 0x47bb00 detects,
   0x47bce4 calibrates from joyGetDevCapsA's ranges and wants the stick centred at the start,
   0x47bfd4 reads into 0x655edc, player 2 at +0x88). The steering per car (0x415f98) picks by
@@ -163,6 +165,10 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   and P1 at the NULL, so every third picture jumped ahead and back. The `indeo` crate now
   holds each P back until the B-frames after it are shown. game_videos.rs compares with
   FFmpeg's pictures put into that order (`ffmpeg_order`).
+- Ubi.ini's Directory was written as "...\POD\r" (write_ubi_ini wrote a backslash and "r"
+  where it meant a backslash and a line end): the
+  game did not find its folder and took every file from the CD drive (D:, which maps to the
+  game folder too, so nothing showed). The folder is now set at every start.
 - What the game opens (TRACE_API, menu to race): only files below DATA (BINARY, RECORDS), the
   Ubi.ini and IR41_32.DLL's name. It also tries pod2_0\pod2_02.exe and terrain.det and goes on
   without them. The first start without Ubi.ini's PlayIntroAtStart plays the intro (as the

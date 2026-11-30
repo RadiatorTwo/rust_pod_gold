@@ -135,17 +135,16 @@ impl Game for MyGame {
 /// when it is missing. The game reads its folder (followed directly by "data\loader.exe", so
 /// with a backslash at the end), the language and the installation type: the number of the
 /// CONFIG in INSTDATA\UBI.INS (33: "3Dfx : Large installation", everything on the hard disk).
-/// The language is set at every start (the menu's choice, `options::language`); the game reads
-/// it only at its start.
+/// The folder and the language are set at every start (the language: the menu's choice,
+/// `options::language`); the game reads them only at its start.
 fn write_ubi_ini() {
     let path = win32::platform::host_path(r"C:\WINDOWS\UbiSoft\Ubi.ini");
-    let old = std::fs::read_to_string(&path).unwrap_or_else(|_| {
-        format!(
-            "[POD2_0]\r\nDirectory={}\\r\nLanguage=\r\nConfiguration=33\r\n",
-            ID.install_dir
-        )
-    });
-    let text = with_value(&old, "Language", options::language());
+    let old = std::fs::read_to_string(&path)
+        .unwrap_or_else(|_| "[POD2_0]\r\nConfiguration=33\r\n".to_string());
+    // older versions wrote the folder with "r" after its backslash: the game took its files from
+    // the CD drive instead
+    let text = with_value(&old, "Directory", &format!("{}\\", ID.install_dir));
+    let text = with_value(&text, "Language", options::language());
     if text == old && path.exists() {
         return;
     }
