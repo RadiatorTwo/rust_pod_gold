@@ -74,7 +74,16 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   unmixed with the clear colour: the cars' soft edges are drawn before the track, their
   coverage below 1 without the clear colour in them. Also fixed: the glow mask was never
   cleared (a flush leaves only the colour as draw buffer)
-- [ ] widescreen
+- [x] widescreen (src/wide.rs, F10 Display "Widescreen", on): Hor+. POD projects x and y with
+  scales of their own (0x4576dc: x [0x577110], y [0x577114]); in a wide race picture the x
+  scale is (4/3) / aspect times the game's, [0x57711c], the tables (0x457500) and the x
+  doubles made again, checked before every view (the game makes its own at the race's start
+  and a camera change). The planes, the sky and subpixel.rs read the scale from memory. The
+  3D over the whole frame, the HUD in the 4:3 middle, the clear over the whole frame. Measured
+  at 1920x1080: the car as wide in pixels as at 4:3 (190), the track wider at the sides; the
+  menus reset the projection themselves (the car selection after a race: the 4:3 scale). The
+  pause menu is drawn once: its sides keep the race picture. Split screen and a rear view not
+  checked
 - [x] gamepad (src/pad.rs): winmm joysticks from the pads (framework); POD's "Wheel" (Options,
   Controls, the steering wheel) steers with the left stick and takes RT as gas, LT as brake,
   analog (0x415ad0, 0x418098); A/B gear up/down (the game's assignment). Menus: D-pad or stick
@@ -83,7 +92,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   (hook 0x43a41c). F10, Game: "Stick pedals" (gas/brake with the stick too, off). Tested by
   script: menus to a race with A only, the options and the controls screen, gas (RT: 122 MPH
   after 9 s, none: 14; this track's start rolls downhill without input), steering, pause
-- [ ] release (tag `v*`)
+- [x] release (tag `v*`): v0.2.0
 
 ## Open
 

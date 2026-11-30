@@ -43,6 +43,7 @@ const FAR: Us = Us(0x669b74);
 const FAR_DEPTH: u32 = 6000 << 16;
 
 pub fn view_scene(c: &mut Cpu) {
+    crate::wide::before_view(c);
     let m = mem();
     for (at, distance) in LOD_TESTS {
         let d = if CAR_DETAIL.get() {
@@ -60,6 +61,7 @@ pub fn view_scene(c: &mut Cpu) {
     if FILL_GAPS.get() {
         win32::platform::glide::fill_holes();
     }
+    crate::wide::after_view();
 }
 
 /// The view with the view depth and every sector.

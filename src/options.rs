@@ -1,5 +1,5 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
-//! resolution, vsync, frame rate limit, pictures), the game's language, and Advanced (sub-pixel
+//! resolution, vsync, frame rate limit, pictures, widescreen), the game's language, and Advanced (sub-pixel
 //! geometry, draw distance, car detail, fill gaps). Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
@@ -19,6 +19,7 @@ pub fn pages() -> Vec<Page> {
                 options::anti_aliasing(),
                 options::textures(),
                 options::frame_rate_display(),
+                crate::wide::option(),
             ],
         },
         Page {

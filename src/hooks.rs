@@ -28,6 +28,8 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::subpixel::SCALE_VECTOR, crate::subpixel::sky_point),
         (crate::subpixel::VECTOR_LENGTH, crate::subpixel::sky_depth),
         (crate::view::VIEW_SCENE, crate::view::view_scene),
+        (crate::wide::SET_PROJECTION, crate::wide::set_projection),
+        (crate::wide::CLEAR, crate::wide::clear),
         (crate::view::VISIBILITY_LOAD, crate::view::visibility_load),
         (crate::view::FRUSTUM, crate::view::frustum),
         (crate::mixer::MIX, crate::mixer::mix),

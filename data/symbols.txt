@@ -32,7 +32,7 @@
 0x43a41c controls_joystick_name  controls screen: the text of row eax for joystick control edx (2 Up, 3 Down from the dictionary KIBOARD, 4.. "Button n"); hooked (pad.rs: the pad's names)
 0x49d5e4 race_loop  the race: logic, time step (0x49d960), render lock, HUD inline (0x49dabf..), swap, clear, scene; hooked via the time step (frames.rs)
 0x49cda0 race_swap  grBufferSwap per display
-0x49cd64 race_clear  per display: grBufferClear
+0x49cd64 race_clear  per display: grBufferClear; hooked (wide.rs: over the whole frame)
 0x49d4a0 race_scene  the cars (groups [car+4]), then per view 0x49ce04; hooked (frames.rs: pictures)
 0x41b6dc car_physics  per car and logic frame (car record 0x669440 + i*0xb0 in eax)
 0x4195c4 car_integrate  splits the step into parts of at most 0x444 units
@@ -67,3 +67,6 @@
 0x457c98 frustum  stdcall (dx, dy, dz, radius; 16.16): 0 beyond one of the view's 4 sides (planes 0x661460..); hooked (view.rs: radius x2)
 0x669b74 view_depth  polygons with no vertex nearer are dropped (0x491e34, 0x492838, 0x493160...); 800 in a race (0x4a6634, 0x4987fc), set to 6000 (view.rs)
 0x4269b4 car_draw_lod  per car and view: camera distance |dx|+|dy|+|dz|: full <= 35, [group+0x78] <= 70, [group+0x7c] <= 130, else a sprite; patched to full (view.rs)
+0x4576dc set_projection  eax the field of view (kept in [0x546340]): x scale [0x577110] from the view's width [0x546374] (* 1.2), y scale [0x577114] from its height [0x546378], [0x57711c] = 2^29 * near / x, the tables (0x457500), doubles x over near/depth/far 0x5463b0, 0x546390, 0x5463a0 (y at +8); hooked (wide.rs: Hor+)
+0x457500 projection_tables  eax x scale, edx y scale: integer tables 0x577128.., 0x578a2c.., 0x579840.., 0x57b144..; float x / z 0x57bf5c, y / z 0x57cf5c, 0x57df5c; the centre 0x546380
+0x41dcb8 view_planes  the view's 4 planes 0x661460.. from the half sizes [0x656088] / x scale and [0x65608c] / y scale (via 0x49e1cc every picture)

@@ -14,6 +14,7 @@ mod pad;
 mod pictures;
 mod subpixel;
 mod view;
+mod wide;
 
 use recomp::smc::SmcSpec;
 use recomp::ver::Version;
@@ -189,6 +190,9 @@ impl win32::GlideExt for Pacing {
     }
     fn vertex(&self, x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
         subpixel::vertex(x, y, oow)
+    }
+    fn aspect(&self, window: Option<f32>) -> f32 {
+        wide::aspect(window)
     }
 }
 
