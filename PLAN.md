@@ -106,11 +106,6 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- the buildings' swimming, further ideas (see "field of view" above):
-  - Panini projection (straight verticals, little stretch at the edges, even turns): per
-    vertex, not linear; large polygons near the camera would bend and their textures slide
-    unless cut into smaller ones
-
 - sound effects (src/mixer.rs): heard (cheat "effect", Shift+F1, feature cheats, steps through
   the modes) and set by a track in a race (log "sound effect mode 2", then 0); which track sets
   which mode not yet noted. Dolby: the game's own option (Options, sound)
@@ -143,6 +138,12 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   Rt = R - S. mixer.rs replaces the 3dfx mixer with all of it (the FIR's taps are designed at
   start as the MMX version does). The voice records and the sound engine are the same in both.
 
+- Panini projection against the swimming (2026-12-01): tried and removed, the user did not like
+  it. Done in Glide: each triangle of the race view taken back to the camera's space (exact
+  place, centre and focal lengths, depth from oow), cut into up to 8x8 pieces (a power of two
+  per edge, points on a coarser shared edge on its straight pieces: no cracks) and projected
+  with Panini scaled to keep the side edges; ~2 ms more per view. It works, but the bent lines
+  and the magnified middle looked worse than the field of view setting.
 - The logo is opened twice: the first pass (0x48f9d0 with [0x5b1308] = 0: DrawDibDraw into the
   window, 2000 frames, no sound) takes ~0.23 s and is never meant to be seen (on a Voodoo the
   window is not the screen); the second plays it through Glide's LFB with its sound. Nothing
