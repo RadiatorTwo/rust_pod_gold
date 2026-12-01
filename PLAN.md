@@ -127,7 +127,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   (hook 0x43a41c). F10, Game: "Stick pedals" (gas/brake with the stick too, off). Tested by
   script: menus to a race with A only, the options and the controls screen, gas (RT: 122 MPH
   after 9 s, none: 14; this track's start rolls downhill without input), steering, pause
-- [x] release (tag `v*`): v0.2.0, v0.3.0
+- [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0
 
 ## Open
 
