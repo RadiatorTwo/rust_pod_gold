@@ -39,6 +39,8 @@
 0x49d5e4 race_loop  the race: logic, time step (0x49d960), render lock, HUD inline (0x49dabf..), swap, clear, scene; hooked via the time step (frames.rs)
 0x49cda0 race_swap  grBufferSwap per display
 0x49cd64 race_clear  per display: grBufferClear; hooked (wide.rs: over the whole frame)
+0x4be808 shadow_place  eax a car's group, edx the sector of its physics: the shadow on the polygon under [group + 0x6c] (0x4be310 looks in that sector), noted in [group + 0x40] / [+0x3c] (0: none, the shadow not drawn), its height and slope into the shadow mesh; hooked (shadow.rs: other sectors tried)
+0x427078 shadow_draw  per car and view (the scene's pass with grAlphaBlendFunction(ZERO, SRC_ALPHA), no depth writes): 0x45aee4, the frustum, then the shadow's meshes (0x4267f0) when [group + 0x3c] or [+0x40]
 0x49d4a0 race_scene  the cars (groups [car+4]), then per view 0x49ce04; hooked (frames.rs: pictures)
 0x41b6dc car_physics  per car and logic frame (car record 0x669440 + i*0xb0 in eax)
 0x4195c4 car_integrate  splits the step into parts of at most 0x444 units

@@ -94,6 +94,14 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   menus reset the projection themselves (the car selection after a race: the 4:3 scale). The
   pause menu is drawn once: its sides keep the race picture. Split screen and a rear view not
   checked
+- [x] car shadows always on the ground (src/shadow.rs, F10 Advanced "Shadows", on): the scene
+  places each car's shadow (0x4be808) on the polygon under the group's place, looked for
+  (0x4be310) in the sector the physics has the car in ([record + 0xf4]); the group's place
+  (the model's origin) leaves that sector's polygons a few logic frames before the physics
+  moves on: nothing found, no shadow ([group + 0x3c], [+0x40] both 0; 0x427078 skips it).
+  The original's too (a replay of Beltane's first straight: 7 frames without the shadow; 6
+  to 27 misses per car in 20 s). Now the sectors whose box holds the place are tried as well:
+  no miss left
 - [x] HUD in the corners, each part hidden or shown (src/hud.rs, F10 page "HUD": "In the
   corners", "Steady messages" and Place, Lap, Standings, Lap times, Split times, Race clock,
   Bars, Speed and gear, Damage, Map, all on; issue #1: the 4:3 middle was crowded): the
