@@ -36,8 +36,14 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::mixer::CPU_KIND, crate::mixer::cpu_kind),
         (crate::mixer::SET_EFFECT_MODE, crate::mixer::set_effect_mode),
         (crate::upright::SKY, crate::upright::sky),
+        (crate::shadow::PLACE, crate::shadow::place),
     ];
-    table.iter().map(|&(a, h)| (a.at(), h)).collect()
+    table
+        .iter()
+        .copied()
+        .chain(crate::hud::hooks())
+        .map(|(a, h)| (a.at(), h))
+        .collect()
 }
 
 // Example: the game's frame wait, where debug commands and savestates can run.

@@ -1,6 +1,7 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
-//! resolution, vsync, frame rate limit, pictures, widescreen), the game's language, and Advanced (field of view, sub-pixel
-//! geometry, upright verticals, draw distance, car detail). Saved in the
+//! resolution, vsync, frame rate limit, pictures, widescreen), the HUD (hud.rs: its parts
+//! in the corners, each shown or hidden), the game's language, and Advanced (field of view,
+//! sub-pixel geometry, upright verticals, draw distance, shadows, car detail). Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -22,6 +23,7 @@ pub fn pages() -> Vec<Page> {
                 crate::wide::option(),
             ],
         },
+        crate::hud::page(),
         Page {
             title: "Advanced",
             rows: vec![
@@ -38,6 +40,12 @@ pub fn pages() -> Vec<Page> {
                     "The whole track drawn far ahead; off: the original's (scenery pops in, gaps)",
                     || crate::view::DRAW_DISTANCE.get(),
                     |on| crate::view::DRAW_DISTANCE.set(on),
+                ),
+                Row::on_off(
+                    "Shadows",
+                    "Car shadows always on the ground; off: the original's (they vanish now and then)",
+                    || crate::shadow::SHADOW_GROUND.get(),
+                    |on| crate::shadow::SHADOW_GROUND.set(on),
                 ),
                 Row::on_off(
                     "Car detail",

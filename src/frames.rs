@@ -130,6 +130,11 @@ pub fn is_race_step(c: &Cpu) -> bool {
     mem().rd32(c.r[ESP]) == RACE_STEP_RETURN.at()
 }
 
+/// The race's views (2: split screen).
+pub fn views() -> u32 {
+    VIEWS.load(Ordering::Relaxed)
+}
+
 /// The race loop's time step: pictures until the next logic frame is due, then its step.
 pub fn race_step(c: &mut Cpu) -> u32 {
     // (called after the time step returned: esp is the race function's)

@@ -8,10 +8,12 @@
 
 mod frames;
 mod hooks;
+mod hud;
 mod mixer;
 mod options;
 mod pad;
 mod pictures;
+mod shadow;
 mod subpixel;
 mod upright;
 mod view;
