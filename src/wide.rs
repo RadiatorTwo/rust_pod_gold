@@ -14,8 +14,8 @@
 //! The view's scene (0x49ce04) checks the x scale before every view and makes it anew when the
 //! frame's aspect changed (the window, the setting) or the game made its own (0x4576dc runs
 //! at the race's start and at a camera change; the pictures in between put the static data
-//! back). The HUD after the scene is drawn in the frame's 4:3 middle (`View::Hud(0.5)`), the
-//! clear (0x49cd64) over the whole frame.
+//! back). The HUD after the scene is drawn in the frame's 4:3 middle (`View::Hud(0.5)`; its
+//! widgets in the corners: hud.rs), the clear (0x49cd64) over the whole frame.
 //!
 //! The field of view (F10, Advanced; 90 degrees across at 4:3 by default, the game's ~118):
 //! both scales times the zoom, made again with the aspect's.
@@ -38,7 +38,7 @@ static WIDE: Setting = Setting::new("Widescreen", "WIDE", true);
 pub fn option() -> win32::platform::options::Row {
     win32::platform::options::Row::on_off(
         "Widescreen",
-        "Races as wide as the window, the HUD in the middle",
+        "Races as wide as the window (where the HUD goes: page HUD)",
         || WIDE.get(),
         |on| WIDE.set(on),
     )
@@ -141,7 +141,7 @@ pub fn aspect(window: Option<f32>) -> f32 {
 }
 
 /// The frame being drawn is wide.
-fn wide_now() -> bool {
+pub fn wide_now() -> bool {
     glide::frame_aspect() > 4.0 / 3.0 + 0.01
 }
 

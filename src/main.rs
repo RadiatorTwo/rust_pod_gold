@@ -8,6 +8,7 @@
 
 mod frames;
 mod hooks;
+mod hud;
 mod mixer;
 mod options;
 mod pad;

@@ -94,6 +94,23 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   menus reset the projection themselves (the car selection after a race: the 4:3 scale). The
   pause menu is drawn once: its sides keep the race picture. Split screen and a rear view not
   checked
+- [x] HUD in the corners, each part hidden or shown (src/hud.rs, F10 page "HUD": "In the
+  corners", "Steady messages" and Place, Lap, Standings, Lap times, Split times, Race clock,
+  Bars, Speed and gear, Damage, Map, all on; issue #1: the 4:3 middle was crowded): the
+  HUD's widgets (0x471fc0: slots with a kind
+  and a place; the kinds' drawing functions at 0x5a5ed8 + 16 * kind + 0xc, eax the slot, edx
+  the view, ebx x, ecx y) are drawn into the frame's left 4:3 part (`View::Hud(0)`) when left
+  of the middle, the right part when right of it; the race clock (0x475168) and the
+  countdown stay in the middle. Only the 9 kinds seen in a race are hooked (panels, gear,
+  speed, bars, damage, map, standings, place, lap). A hidden part's widgets are not drawn (the panel
+  frames, one kind 0x47925c, by their place). The HUD's own texts (0x475168: the race
+  clock, the lap times at the right, messages through 0x414464 such as "Runde 2" at the top
+  left; all through 0x488b0c) by their place (the clock by its call, 0x475366), and drawn at
+  the frame's edge when at the screen's (x < 40, x >= 480). The split time is a timed
+  message (0x414464, record 0x4f6244 + 0x50 per view, at 272,120); timed messages blink, on
+  and off by the time step: the split time on 16384 / 65 ms and off 655 (less than a step,
+  one picture off: a flicker, the original's too); "Steady messages" keeps the blink at its
+  start. Corners: a single view only (split screen: the middle)
 - [x] gamepad (src/pad.rs): winmm joysticks from the pads (framework); POD's "Wheel" (Options,
   Controls, the steering wheel) steers with the left stick and takes RT as gas, LT as brake,
   analog (0x415ad0, 0x418098); A/B gear up/down (the game's assignment). Menus: D-pad or stick
