@@ -174,9 +174,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- sound effects (src/mixer.rs): heard (cheat "effect", Shift+F1, feature cheats, steps through
-  the modes) and set by a track in a race (log "sound effect mode 2", then 0); which track sets
-  which mode not noted (not needed). Dolby: the game's own option (Options, sound)
+- nothing open now (see 3. Playing: the whole game played through)
 
 ## Learned
 
