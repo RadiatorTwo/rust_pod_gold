@@ -130,6 +130,13 @@ pub fn is_race_step(c: &Cpu) -> bool {
     mem().rd32(c.r[ESP]) == RACE_STEP_RETURN.at()
 }
 
+/// A savestate was loaded: the race's clock starts anew and the pictures forget the places
+/// they kept (the next step is the first of a race).
+pub fn after_load() {
+    *LAST.lock().unwrap() = None;
+    crate::pictures::forget();
+}
+
 /// The race's views (2: split screen).
 pub fn views() -> u32 {
     VIEWS.load(Ordering::Relaxed)
@@ -205,8 +212,6 @@ fn alpha(logic: &LogicClock) -> Option<u32> {
 /// The race's scene, the logic frame's own drawing and each picture's: the race shown a frame
 /// late. The logic frame's own drawing notes where everything is first.
 pub fn scene(c: &mut Cpu) {
-    #[cfg(feature = "cheats")]
-    win32::platform::cheats::run_pending(c);
     let Some((_, _, rate)) = racing() else {
         return call_original(c, SCENE.at());
     };

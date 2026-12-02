@@ -15,6 +15,7 @@ mod pad;
 mod pictures;
 mod shadow;
 mod subpixel;
+mod texel;
 mod upright;
 mod view;
 mod wide;
@@ -100,11 +101,33 @@ impl Game for MyGame {
 
     #[cfg(feature = "cheats")]
     fn cheats(&self) -> &'static [win32::Cheat] {
-        &[win32::Cheat {
-            name: "effect",
-            key: 1,
-            run: mixer::next_effect,
-        }]
+        &[
+            win32::Cheat {
+                name: "effect",
+                key: 1,
+                run: mixer::next_effect,
+            },
+            // savestates (test tool): Shift+F5 saves, Shift+F9 loads (a race, same track)
+            win32::Cheat {
+                name: "save",
+                key: 5,
+                run: win32::platform::savestate::save,
+            },
+            win32::Cheat {
+                name: "load",
+                key: 9,
+                run: win32::platform::savestate::load,
+            },
+        ]
+    }
+
+    /// The track's file: a savestate is only for the track it was made on.
+    fn is_mission_file(&self, name: &str) -> bool {
+        name.contains("\\circuits\\") && name.ends_with(".bl4")
+    }
+
+    fn on_savestate_load(&self) {
+        frames::after_load();
     }
 
     fn joystick_axes(&self, _n: u32, p: &win32::platform::dinput::Pad) -> [f32; 6] {

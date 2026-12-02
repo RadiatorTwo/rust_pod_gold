@@ -196,6 +196,13 @@ pub trait Game: Sync {
     /// A savestate was loaded (forget what was kept of earlier frames).
     fn on_savestate_load(&self) {}
 
+    /// Whether a file the game opens (its name in lower case) is a mission's: a savestate is
+    /// only for the mission it was made in. Default: a file in a "missions" folder (Future
+    /// Cop).
+    fn is_mission_file(&self, name: &str) -> bool {
+        name.contains("missions\\")
+    }
+
     /// The host address for joining a network game (empty: the local network). Default: the
     /// REG_SZ `JoinAddress` in the game's key.
     fn join_address(&self) -> String {
@@ -218,7 +225,7 @@ pub trait Game: Sync {
 /// A debug command: its name and what it does (in the frame wait, on the game's thread).
 pub struct Cheat {
     pub name: &'static str,
-    /// Shift+F<n> runs it with `<PREFIX>_CHEATS=1` (0: no key)
+    /// Shift+F<n> runs it (0: no key)
     pub key: u8,
     pub run: fn(&mut Cpu),
 }

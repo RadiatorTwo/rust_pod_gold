@@ -108,6 +108,8 @@ pub fn visibility_load(c: &mut Cpu) {
         win32::platform::free(v.list);
     }
     call_original(c, VISIBILITY_LOAD.at());
+    // a track is loaded: a race starts (savestates take its fingerprint at its first step)
+    win32::platform::savestate::level_start();
     let m = mem();
     let (base, n) = (m.rd32(SECTORS.at()), m.rd32(SECTOR_COUNT.at()));
     if base == 0 || n == 0 || n > 4096 {

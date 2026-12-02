@@ -24,6 +24,10 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::pad::CONTROL_NAME, crate::pad::control_name),
         (crate::subpixel::PROJECT, crate::subpixel::project),
         (crate::subpixel::CLIP, crate::subpixel::clip),
+        (crate::subpixel::NEAR_CLIP, crate::subpixel::near_clip),
+        (crate::texel::FILLS[0], crate::texel::fill_0),
+        (crate::texel::FILLS[1], crate::texel::fill_1),
+        (crate::texel::FILLS[2], crate::texel::fill_2),
         (crate::subpixel::SKY_DRAW, crate::subpixel::sky_draw),
         (crate::subpixel::SCALE_VECTOR, crate::subpixel::sky_point),
         (crate::subpixel::VECTOR_LENGTH, crate::subpixel::sky_depth),
@@ -91,9 +95,16 @@ const STEP_MAX_MS: i64 = 30000 / 65;
 static STEP: std::sync::Mutex<Option<(std::time::Instant, i64)>> = std::sync::Mutex::new(None);
 
 fn frame_time_step(c: &mut Cpu) {
+    let race = crate::frames::is_race_step(c);
+    if race {
+        // between two logic frames, always at the same place of the race loop: debug commands
+        // and savestates (a savestate loaded puts the registers back as they were here)
+        win32::platform::savestate::frame();
+        #[cfg(feature = "cheats")]
+        win32::platform::cheats::run_pending(c);
+    }
     let m = win32::platform::mem();
     let clock = m.rd32(GAME_CLOCK.at());
-    let race = crate::frames::is_race_step(c);
     call_original(c, FRAME_TIME_STEP.at());
     if race {
         let step = crate::frames::race_step(c);

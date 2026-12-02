@@ -62,6 +62,17 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   (+0x10), the vertex's attributes (+0x10..+0x1c) are interpolated again at the exact crossing
   (the texture slid by up to a pixel), and Glide's vertex is found by its oow among those near.
   Checked with a recording replayed six times: no crack (before: in about every other replay)
+  The near plane (0x491a40, the track's quads with a corner behind the camera's near plane):
+  the game interpolates the new vertices in 16.16 over the whole edge and projects them to
+  whole pixels, up to ~9 pixels off and z off by up to ~3 % (oow with it). The ground in front
+  of the car slid sideways while driving. Now each new vertex is put exactly on the near plane
+  (z = near in its record, its exact place noted for Glide and for the view's clipping)
+- [x] clipped polygons' texture (src/texel.rs, a bug of the original): the textured fill
+  functions (0x486ca4, 0x487c3c, 0x487fe8) add half a texel (0x40) to s for a polygon whole in
+  the view, but not for one the game clips ([0x6475b1]: a corner behind the near plane or
+  beyond the view's edges). When a corner of the square in front of the car went behind the
+  near plane (right after driving off), its texture jumped by half a texel, many pixels that
+  near, and stayed. Now a clipped polygon gets the half texel too
 - [x] upright verticals (src/upright.rs, F10 Advanced "Upright verticals": Off, 25..100 %,
   default 50): the camera turned up about its right axis by that part of its tilt, the
   picture shifted by whole pixels ([0x546388]; the planes 0x41dcb8 made again, the sky's
@@ -128,6 +139,22 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   script: menus to a race with A only, the options and the controls screen, gas (RT: 122 MPH
   after 9 s, none: 14; this track's start rolls downhill without input), steering, pause
 - [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0
+- [x] the yellow stripes on the ground ended in the distance on flat parts (Beltane after the
+  start) and came back where the track rises: they are in the ground's texture, its outer 8
+  texels on both sides. The mip filter (glide.rs `sample_mip`) kept its place away from the
+  texture rectangle's edge by half a texel of the level of the footprint's long side (seen
+  flat: ~16 texels), but the anisotropic filter reads the much finer level of the short side:
+  only brown. Now the GPU's level (EXT_texture_filter_anisotropic) and the margin per axis.
+  The original (no mipmaps, FILTER 0) never had it. Beyond the GPU's anisotropy (more than
+  16:1) the shader takes up to 8 samples of its own along the long side (no difference seen
+  yet at the saved place; "blurry on steep parts" reported, place still to find)
+- [x] savestates (test tool, feature `cheats`): Shift+F5 saves the race, Shift+F9 loads it (also
+  "save", "load" in RUSTPODGOLD_INPUT), into game_files/POD/savestate.bin. Made and loaded at
+  the start of the race loop's time step (0x4b0554 from 0x49d960, before the pictures), so a
+  load puts the game back exactly there; the race's clock and the pictures' places start anew.
+  A savestate loads only on the track it was made on (Circuits\*.BL4, `is_mission_file`) and
+  in a race started the same way (heap, objects, textures). Tested: saved at 22.9 s on Beltane,
+  loaded in another run at 8 s (640x480 and 1280x960), the race goes on from there
 
 ## Open
 

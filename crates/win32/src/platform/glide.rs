@@ -466,6 +466,7 @@ uniform sampler2DArray tex;     // rgb * coverage, coverage
 uniform sampler2DArray tex_a;   // alpha * coverage, alpha * (1 - coverage)
 uniform sampler2DArray tex_hd;  // replacements: rgb * coverage, coverage, larger
 uniform int mipmaps;            // filtered by the GPU with mipmaps
+uniform float aniso;            // the GPU's anisotropy (1: none)
 uniform ivec2 clamp_st;
 uniform int chroma;
 uniform vec3 key;
@@ -510,7 +511,11 @@ vec4 texel(ivec2 p) {
 
 // The GPU's trilinear (and anisotropic) filter: inside the primitive's texture rectangle,
 // at most at the level where that still spans 4 texels (a page is an atlas). A replacement
-// gives the colour and coverage; the texel alpha stays the original's.
+// gives the colour and coverage; the texel alpha stays the original's. The place is kept
+// away from the rectangle's edges by what the filter reads around it, along each axis: the
+// level the GPU takes (with anisotropy the finer one of the footprint's short side) and the
+// line of samples along its long side. A margin from the long side alone took a ground seen
+// flat away from its texture's edge, and the yellow stripes there (POD) vanished.
 vec4 sample_mip(out float cover) {
     vec2 size = vec2(textureSize(tex, 0).xy);
     vec2 dx = dFdx(st), dy = dFdy(st);
@@ -525,7 +530,18 @@ vec4 sample_mip(out float cover) {
     // clamped (or a rectangle inside the texture): never past the texture's edge
     lo = clamp(lo, vec2(0.0), ts);
     hi = clamp(hi, lo, ts);
-    float lod = log2(max(max(length(dx), length(dy)), 1e-8));
+    // EXT_texture_filter_anisotropic: N samples along the long side, the level of long / N.
+    // Beyond the GPU's anisotropy (a ground seen very flat) the long side is cut in up to 8
+    // parts, each sampled by the GPU: sharp where it alone would take a coarser level
+    float lx = length(dx), ly = length(dy);
+    float major = max(max(lx, ly), 1e-8), minor = max(min(lx, ly), 1e-8);
+    float hw = max(aniso, 1.0);
+    int taps = mipmaps != 0 && hw > 1.0 ? int(clamp(ceil(major / minor / hw), 1.0, 8.0)) : 1;
+    vec2 long_v = lx > ly ? dx : dy;
+    vec2 part = long_v / float(taps);
+    if (lx > ly) dx = part; else dy = part;
+    float n = min(ceil(major / float(taps) / minor), hw);
+    float lod = log2(max(major / float(taps) / n, 1e-8));
     float top = max(log2(max(min(hi.x - lo.x, hi.y - lo.y), 1.0)) - 2.0, 0.0);
     if (lod > top) {
         float k = exp2(top - lod);
@@ -533,13 +549,22 @@ vec4 sample_mip(out float cover) {
         dy *= k;
         lod = top;
     }
-    vec2 m = vec2(0.5 * exp2(max(lod, 0.0)));
-    vec2 p = clamp(q, lo + min(m, (hi - lo) * 0.5), hi - min(m, (hi - lo) * 0.5));
-    vec3 uv = vec3(p / size, float(layer));
-    vec4 c = textureGrad(tex, uv, dx / size, dy / size);
-    vec4 a = textureGrad(tex_a, uv, dx / size, dy / size);
+    vec2 line = n > 1.0 ? abs(part) * (n - 1.0) / n : vec2(0.0);
+    vec2 m = min(vec2(0.5 * exp2(max(lod, 0.0))) + 0.5 * line, (hi - lo) * 0.5);
+    vec4 c = vec4(0.0), a = vec4(0.0), hd = vec4(0.0);
+    for (int i = 0; i < taps; i++) {
+        vec2 o = q + long_v * ((float(i) + 0.5) / float(taps) - 0.5);
+        if (wrap.x) o.x = mod(o.x, ts.x);
+        if (wrap.y) o.y = mod(o.y, ts.y);
+        vec3 uv = vec3(clamp(o, lo + m, hi - m) / size, float(layer));
+        c += textureGrad(tex, uv, dx / size, dy / size);
+        a += textureGrad(tex_a, uv, dx / size, dy / size);
+        if (hd_layer >= 0) hd += textureGrad(tex_hd, vec3(uv.xy, float(hd_layer)), dx / size, dy / size);
+    }
+    c /= float(taps);
+    a /= float(taps);
     float ta = c.a > 0.0 ? a.r / c.a : 0.0;
-    if (hd_layer >= 0) c = textureGrad(tex_hd, vec3(uv.xy, float(hd_layer)), dx / size, dy / size);
+    if (hd_layer >= 0) c = hd / float(taps);
     if (chroma == 0) {
         cover = 1.0;
         return vec4(c.rgb, a.r + a.g);
@@ -709,6 +734,7 @@ struct Uniforms {
     tex_a: Option<glow::UniformLocation>,
     tex_hd: Option<glow::UniformLocation>,
     mipmaps: Option<glow::UniformLocation>,
+    aniso: Option<glow::UniformLocation>,
     clamp_st: Option<glow::UniformLocation>,
     chroma: Option<glow::UniformLocation>,
     key: Option<glow::UniformLocation>,
@@ -732,6 +758,7 @@ impl Uniforms {
             tex_a: u("tex_a"),
             tex_hd: u("tex_hd"),
             mipmaps: u("mipmaps"),
+            aniso: u("aniso"),
             clamp_st: u("clamp_st"),
             chroma: u("chroma"),
             key: u("key"),
@@ -1650,6 +1677,8 @@ impl Glide {
                 }
             }
             self.aniso = aniso;
+            let used = if self.aniso_max > 1.0 { aniso } else { 1.0 };
+            gl.uniform_1_f32(u.aniso.as_ref(), used);
             gl.uniform_2_i32(u.clamp_st.as_ref(), s.clamp.0 as i32, s.clamp.1 as i32);
             gl.uniform_1_i32(u.chroma.as_ref(), s.chroma as i32);
             let key = s.key;
