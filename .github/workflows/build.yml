@@ -11,6 +11,9 @@ permissions:
 
 env:
   VERSION: ${{ github.ref_type == 'tag' && github.ref_name || github.sha }}
+  # releases with whole-program optimisation (~3 % more than the thin LTO of local builds)
+  CARGO_PROFILE_RELEASE_LTO: fat
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
 
 jobs:
   windows:

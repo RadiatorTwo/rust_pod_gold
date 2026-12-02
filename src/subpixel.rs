@@ -112,6 +112,9 @@ struct Verts {
     /// The vertices the near plane's clipping made for the polygon drawn now: whole pixels, z
     /// as in the record, exact place (often beyond the view, where Glide's tables do not reach).
     near_clipped: Vec<SkyPoint>,
+    /// The same with their keys (Glide's x, y; z), as ertex looks them up (those beyond the
+    /// tables left out).
+    near_keys: Vec<Fine>,
     /// The vertices of the polygon drawn now that the clipping made (or the sky's), with their
     /// oow as the clipping interpolated it (NaN: not known). Two of them can lie on the same
     /// whole pixel (a thin polygon at the view's edge); the oow tells them apart.
@@ -122,6 +125,7 @@ static VERTS: Mutex<Verts> = Mutex::new(Verts {
     projected: Vec::new(),
     by_pixel: Vec::new(),
     near_clipped: Vec::new(),
+    near_keys: Vec::new(),
     polygon: Vec::new(),
 });
 /// A point of the sky polygon: its record's whole pixels and depth, and its exact place.
@@ -209,6 +213,7 @@ pub fn project(c: &mut Cpu) {
     let mut v = VERTS.lock().unwrap();
     v.polygon.clear();
     v.near_clipped.clear();
+    v.near_keys.clear();
     let v = &mut *v;
     let (last, by_pixel) = (&mut v.projected, &mut v.by_pixel);
     last.clear();
@@ -253,6 +258,8 @@ pub fn near_clip(c: &mut Cpu) {
     let out = c.r[EBX];
     call_original(c, NEAR_CLIP.at());
     let mut v = VERTS.lock().unwrap();
+    let v = &mut *v;
+    v.near_keys.clear();
     let clipped = &mut v.near_clipped;
     clipped.clear();
     if !SUBPIXEL.get() || corners.is_empty() {
@@ -295,6 +302,11 @@ pub fn near_clip(c: &mut Cpu) {
             (false, false) => {}
         }
     }
+    let keys = clipped
+        .iter()
+        .filter_map(|p| fine(p.at.0, p.at.1, Some(p.z), p.exact))
+        .collect();
+    v.near_keys = keys;
 }
 
 /// The exact place of a vertex the near plane's clipping made, by its whole pixels and z.
@@ -727,13 +739,10 @@ pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
     // the near plane's clipping's, by whole pixel and z
     let v = VERTS.lock().unwrap();
     let near = v
-        .near_clipped
+        .near_keys
         .iter()
-        .filter(|p| (p.z as f64 - z).abs() <= 0.5)
-        .find_map(|p| {
-            let f = fine(p.at.0, p.at.1, Some(p.z), p.exact)?;
-            (f.key == k).then_some(f)
-        });
+        .find(|p| p.key == k && p.z.is_some_and(|pz| (pz as f64 - z).abs() <= 0.5))
+        .copied();
     if let Some(p) = near {
         return Some((x + p.dx, y + p.dy));
     }
@@ -787,4 +796,5 @@ pub fn picture_done() {
     v.by_pixel.clear();
     v.polygon.clear();
     v.near_clipped.clear();
+    v.near_keys.clear();
 }

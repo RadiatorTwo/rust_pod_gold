@@ -9,3 +9,4 @@ shot*/
 *.log
 /extract/
 *.wav
+/target_map

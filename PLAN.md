@@ -187,6 +187,13 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   2500 of 16383). Then a group's cone lights (0x4dabb0 with 0x4dabf8, x87, 16 %) in Rust,
   doubles in the game's order (the same bits over 71 million sums): ~325 -> ~355 fps. The
   profile is flat now: the fill 0x486ca4 6.6 %, 0x493160 6.4 %, 0x425e88 4.5 %
+- [x] speed, our own code (2026-12-02): resolved by the link map (GUIDE 8a), half of the game
+  thread was host code: light_sum 9 %, subpixel's vertex 9 %, Glide::add 6 %, and `mem()`,
+  `Us::at` as calls across crates. Release builds with thin LTO now (CI releases: fat, one
+  codegen unit): ~365 -> ~390 fps (fat ~400). Glide::add puts a vertex into the batch in one
+  copy; subpixel's near-clipped vertices get their keys once when clipped, not for every
+  vertex drawn. Left: light_sum and vertex ~9 % each (the lookups themselves), 0x493160 and
+  the fill functions spread over many instructions (no hot spot)
 
 ## Open
 
