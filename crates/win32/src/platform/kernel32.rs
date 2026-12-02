@@ -1718,8 +1718,9 @@ fn create_file(c: &mut Cpu) -> u32 {
             if super::trace_api() || write {
                 log!("CreateFileA {name} (access {access:#x}, disposition {disp})");
             }
-            if name.to_ascii_lowercase().contains("missions\\") {
-                *LAST_MISSION.lock().unwrap() = name.to_ascii_lowercase();
+            let lower = name.to_ascii_lowercase();
+            if crate::game::game().is_mission_file(&lower) {
+                *LAST_MISSION.lock().unwrap() = lower;
             }
             objects().add(Obj::File(Arc::new(Mutex::new(f))))
         }

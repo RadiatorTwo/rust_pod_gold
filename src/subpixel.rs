@@ -31,6 +31,15 @@ pub const PROJECT: Us = Us(0x4db97c);
 /// The clipping to the view: eax the vertices (records of 0x2c, in place), edx their count;
 /// gives the new count.
 pub const CLIP: Us = Us(0x499be4);
+/// The clipping at the near plane (the track's polygons with a corner nearer than it): eax
+/// the count, edx the vertices (records of 0x2c: X, Y in the camera's space at +0, +4, the
+/// texture's s, t at +8, +0xc, the light at +0x1c, z at +0x20, whole pixels x, y at +0x24,
+/// +0x28), ecx the near plane's z, ebx where the clipped polygon goes (its count to
+/// `NEAR_COUNT`). A new vertex: X, Y, z, s, t and the light interpolated in 16.16, its place
+/// cx - X * f / near projected to whole pixels ([0x5463c0], [0x5463c8]: f / near).
+pub const NEAR_CLIP: Us = Us(0x491a40);
+const NEAR_COUNT: Us = Us(0x577124);
+const NEAR_SCALE: Us = Us(0x5463c0);
 /// One polygon of the sky: eax the count, ebx the vertices (records of 0x2c).
 pub const SKY_DRAW: Us = Us(0x49b088);
 /// Where 0x48d774 calls `SKY_DRAW` (its return address).
@@ -94,6 +103,9 @@ struct Fine {
 
 /// The last projection's vertices, by key.
 static PROJECTED: Mutex<Vec<Fine>> = Mutex::new(Vec::new());
+/// The vertices the near plane's clipping made for the polygon drawn now: whole pixels, z as
+/// in the record, exact place (often beyond the view, where Glide's tables do not reach).
+static NEAR_CLIPPED: Mutex<Vec<SkyPoint>> = Mutex::new(Vec::new());
 /// The vertices of the polygon drawn now that the clipping made (or the sky's), with their oow
 /// as the clipping interpolated it (NaN: not known). Two of them can lie on the same whole
 /// pixel (a thin polygon at the view's edge); the oow tells them apart.
@@ -183,13 +195,11 @@ pub fn project(c: &mut Cpu) {
     let mut last = PROJECTED.lock().unwrap();
     last.clear();
     POLYGON.lock().unwrap().clear();
+    NEAR_CLIPPED.lock().unwrap().clear();
     if !SUBPIXEL.get() {
         return;
     }
-    let (cx, cy) = (
-        rd_f64(CENTRE.at()) - ROUND,
-        rd_f64(CENTRE.at() + 8) - ROUND,
-    );
+    let (cx, cy) = (rd_f64(CENTRE.at()) - ROUND, rd_f64(CENTRE.at() + 8) - ROUND);
     let (fx, fy) = (focal(RECIP_X.at()), focal(RECIP_Y.at()));
     let near = rd_i32(NEAR.at());
     for i in 0..n {
@@ -205,6 +215,74 @@ pub fn project(c: &mut Cpu) {
     last.sort_unstable_by_key(|p| p.key);
 }
 
+/// The near plane's clipping: the exact places of the vertices it makes. They lie on the near
+/// plane, nearest the camera: a whole camera unit there is several pixels, and the polygon's
+/// texture near the car slid by that as it moved.
+pub fn near_clip(c: &mut Cpu) {
+    let (n, records, near) = (c.r[EAX], c.r[EDX], c.r[ECX] as i32);
+    let scale = (rd_f64(NEAR_SCALE.at()), rd_f64(NEAR_SCALE.at() + 8));
+    let corners: Vec<(f64, f64, i32)> = (0..n.min(64))
+        .map(|i| {
+            let r = records + i * RECORD;
+            (rd_i32(r) as f64, rd_i32(r + 4) as f64, rd_i32(r + 0x20))
+        })
+        .collect();
+    let out = c.r[EBX];
+    call_original(c, NEAR_CLIP.at());
+    let mut clipped = NEAR_CLIPPED.lock().unwrap();
+    clipped.clear();
+    if !SUBPIXEL.get() || corners.is_empty() {
+        return;
+    }
+    let (cx, cy) = (rd_f64(CENTRE.at()) - ROUND, rd_f64(CENTRE.at() + 8) - ROUND);
+    let count = rd_i32(NEAR_COUNT.at()).max(0) as u32;
+    // the output in the game's order: for each corner after the one before it, the crossing
+    // if one of the two is in front and the other not, then the corner if it is in front
+    let mut k = 0;
+    let mut add = |a: (f64, f64, i32), b: (f64, f64, i32), k: u32| {
+        if k >= count {
+            return;
+        }
+        let t = (near - a.2) as f64 / (b.2 - a.2) as f64;
+        let (x, y) = (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t);
+        let r = out + k * RECORD;
+        // exactly on the near plane: the game's z, interpolated in 16.16 over a long edge, is
+        // off by up to a few per cent there (its oow with it), its X and Y by several pixels
+        mem().wr32(r + 0x20, near as u32);
+        clipped.push(SkyPoint {
+            at: (rd_i32(r + 0x24), rd_i32(r + 0x28)),
+            z: near,
+            exact: ((cx - x * scale.0) / 65536.0, (cy - y * scale.1) / 65536.0),
+        });
+    };
+    for i in 0..corners.len() {
+        let cur = corners[i];
+        let prev = corners[(i + corners.len() - 1) % corners.len()];
+        match (cur.2 >= near, prev.2 >= near) {
+            (true, false) => {
+                add(prev, cur, k);
+                k += 2;
+            }
+            (false, true) => {
+                add(cur, prev, k);
+                k += 1;
+            }
+            (true, true) => k += 1,
+            (false, false) => {}
+        }
+    }
+}
+
+/// The exact place of a vertex the near plane's clipping made, by its whole pixels and z.
+fn near_clipped(at: (i32, i32), z: i32) -> Option<(f64, f64)> {
+    NEAR_CLIPPED
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|p| p.at == at && p.z == z)
+        .map(|p| p.exact)
+}
+
 /// The last projection's vertices at Glide's (x, y), the one with z first.
 fn projected_at(last: &[Fine], k: u64, z: f64) -> impl Iterator<Item = (f64, &Fine)> {
     let first = last.partition_point(|p| p.key < k);
@@ -218,13 +296,18 @@ fn projected_at(last: &[Fine], k: u64, z: f64) -> impl Iterator<Item = (f64, &Fi
 /// clipping): from the last projection, else its whole pixels.
 fn exact_record(last: &[Fine], r: u32) -> (f64, f64) {
     let (px, py) = (rd_i32(r), rd_i32(r + 4));
+    if let Some(exact) = near_clipped((px, py), rd_i32(r + 0x20)) {
+        return exact;
+    }
     let whole = (px as f64, py as f64);
     let Some((gx, gy)) = screen(px, py) else {
         return whole;
     };
     projected_at(last, key(gx, gy), rd_i32(r + 0x20) as f64)
         .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map_or(whole, |(_, p)| (px as f64 + p.dx as f64, py as f64 + p.dy as f64))
+        .map_or(whole, |(_, p)| {
+            (px as f64 + p.dx as f64, py as f64 + p.dy as f64)
+        })
 }
 
 pub fn clip(c: &mut Cpu) {
@@ -234,11 +317,18 @@ pub fn clip(c: &mut Cpu) {
         return;
     }
     let corners: Vec<(i32, i32)> = (0..n)
-        .map(|i| (rd_i32(records + i * RECORD), rd_i32(records + i * RECORD + 4)))
+        .map(|i| {
+            (
+                rd_i32(records + i * RECORD),
+                rd_i32(records + i * RECORD + 4),
+            )
+        })
         .collect();
     let exact: Vec<(f64, f64)> = {
         let last = PROJECTED.lock().unwrap();
-        (0..n).map(|i| exact_record(&last, records + i * RECORD)).collect()
+        (0..n)
+            .map(|i| exact_record(&last, records + i * RECORD))
+            .collect()
     };
     let attributes: Vec<Attributes> = (0..n)
         .map(|i| Attributes::read(records + i * RECORD))
@@ -577,7 +667,12 @@ fn sky_clipped(source: &[SkyPoint], at: (i32, i32), z: i32) -> Option<(f64, f64)
         .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
         .filter_map(|(i, j)| {
             let (a, b) = (source[i], source[j]);
-            if a.z == b.z || a.z <= 0 || b.z <= 0 || z <= 0 || (a.z - z) as i64 * (b.z - z) as i64 > 0 {
+            if a.z == b.z
+                || a.z <= 0
+                || b.z <= 0
+                || z <= 0
+                || (a.z - z) as i64 * (b.z - z) as i64 > 0
+            {
                 return None;
             }
             // in 1 / depth, as the game clips
@@ -599,9 +694,26 @@ fn sky_clipped(source: &[SkyPoint], at: (i32, i32), z: i32) -> Option<(f64, f64)
 /// Glide's vertex (`GlideExt::vertex`): its exact place if known.
 pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
     let k = key(x, y);
+    let z = if oow > 0.0 {
+        65536.0 / oow as f64
+    } else {
+        -1.0
+    };
+    // the near plane's clipping's, by whole pixel and z
+    let near = NEAR_CLIPPED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|p| (p.z as f64 - z).abs() <= 0.5)
+        .find_map(|p| {
+            let f = fine(p.at.0, p.at.1, Some(p.z), p.exact)?;
+            (f.key == k).then_some(f)
+        });
+    if let Some(p) = near {
+        return Some((x + p.dx, y + p.dy));
+    }
     let found = {
         let last = PROJECTED.lock().unwrap();
-        let z = if oow > 0.0 { 65536.0 / oow as f64 } else { -1.0 };
         // oow is an f32: z to about 1e-7 of it
         projected_at(&last, k, z)
             .filter(|&(d, _)| d <= 1.0 + z * 1e-6)
@@ -647,4 +759,5 @@ pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
 pub fn picture_done() {
     PROJECTED.lock().unwrap().clear();
     POLYGON.lock().unwrap().clear();
+    NEAR_CLIPPED.lock().unwrap().clear();
 }
