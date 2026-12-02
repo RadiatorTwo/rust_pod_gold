@@ -106,6 +106,9 @@ struct Fine {
 struct Verts {
     /// The last projection's vertices, by key.
     projected: Vec<Fine>,
+    /// The same by whole pixel, also those beyond Glide's tables (outside the view: a large
+    /// polygon's corners there, where the clipping takes its edges from).
+    by_pixel: Vec<SkyPoint>,
     /// The vertices the near plane's clipping made for the polygon drawn now: whole pixels, z
     /// as in the record, exact place (often beyond the view, where Glide's tables do not reach).
     near_clipped: Vec<SkyPoint>,
@@ -117,6 +120,7 @@ struct Verts {
 
 static VERTS: Mutex<Verts> = Mutex::new(Verts {
     projected: Vec::new(),
+    by_pixel: Vec::new(),
     near_clipped: Vec::new(),
     polygon: Vec::new(),
 });
@@ -205,8 +209,10 @@ pub fn project(c: &mut Cpu) {
     let mut v = VERTS.lock().unwrap();
     v.polygon.clear();
     v.near_clipped.clear();
-    let last = &mut v.projected;
+    let v = &mut *v;
+    let (last, by_pixel) = (&mut v.projected, &mut v.by_pixel);
     last.clear();
+    by_pixel.clear();
     if !SUBPIXEL.get() {
         return;
     }
@@ -222,8 +228,14 @@ pub fn project(c: &mut Cpu) {
         let y = (cy - rd_i32(ys + 4 * i) as f64 * fy / z as f64) / 65536.0;
         let (px, py) = (rd_i32(out_x + 4 * i), rd_i32(out_y + 4 * i));
         last.extend(fine(px, py, Some(z), (x, y)));
+        by_pixel.push(SkyPoint {
+            at: (px, py),
+            z,
+            exact: (x, y),
+        });
     }
     last.sort_unstable_by_key(|p| p.key);
+    by_pixel.sort_unstable_by_key(|p| p.at);
 }
 
 /// The near plane's clipping: the exact places of the vertices it makes. They lie on the near
@@ -303,22 +315,23 @@ fn projected_at(last: &[Fine], k: u64, z: f64) -> impl Iterator<Item = (f64, &Fi
 }
 
 /// The exact place of a vertex record (whole pixels x, y at +0, z at +0x20 before the
-/// clipping): from the last projection, else its whole pixels.
+/// clipping): from the last projection (also beyond the view, where Glide's tables do not
+/// reach: a third of the corners there; their edges' crossings with the view's edge were cut
+/// from whole pixels, and buildings at the picture's edge snapped as the camera moved), else
+/// its whole pixels.
 fn exact_record(v: &Verts, r: u32) -> (f64, f64) {
-    let last = &v.projected;
+    let last = &v.by_pixel;
     let (px, py) = (rd_i32(r), rd_i32(r + 4));
     if let Some(exact) = near_clipped(&v.near_clipped, (px, py), rd_i32(r + 0x20)) {
         return exact;
     }
-    let whole = (px as f64, py as f64);
-    let Some((gx, gy)) = screen(px, py) else {
-        return whole;
-    };
-    projected_at(last, key(gx, gy), rd_i32(r + 0x20) as f64)
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map_or(whole, |(_, p)| {
-            (px as f64 + p.dx as f64, py as f64 + p.dy as f64)
-        })
+    let z = rd_i32(r + 0x20) as i64;
+    let first = last.partition_point(|p| p.at < (px, py));
+    last[first..]
+        .iter()
+        .take_while(|p| p.at == (px, py))
+        .min_by_key(|p| (p.z as i64 - z).abs())
+        .map_or((px as f64, py as f64), |p| p.exact)
 }
 
 pub fn clip(c: &mut Cpu) {
@@ -771,6 +784,7 @@ pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
 pub fn picture_done() {
     let mut v = VERTS.lock().unwrap();
     v.projected.clear();
+    v.by_pixel.clear();
     v.polygon.clear();
     v.near_clipped.clear();
 }

@@ -172,6 +172,13 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   frame_picture.rs: such source colours (palette or 24 bits) get one step of green more while
   0x4a5e50 copies (the videos' frames too); near-white pixels around the frame 6823 -> 0
 
+- [x] buildings at the picture's edge snapped as the camera moved (sub-pixel geometry): the
+  clipping's new vertices on the view's edge are put where the exact edge crosses it, from
+  its corners' exact places; those were looked up by Glide's x, y, whose tables reach only
+  whole pixels 0..1023, so every corner beyond the left or top edge (a third of the corners
+  clipped in a race) kept its whole pixel. Now also by whole pixel (subpixel.rs `by_pixel`):
+  no corner left without its exact place
+
 ## Open
 
 - nothing open now (see 3. Playing: the whole game played through)
