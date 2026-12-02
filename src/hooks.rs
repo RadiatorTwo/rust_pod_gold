@@ -42,6 +42,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::upright::SKY, crate::upright::sky),
         (crate::shadow::PLACE, crate::shadow::place),
         (crate::frame_picture::BLIT, crate::frame_picture::blit),
+        (crate::light::LIGHT_PART, crate::light::light_part),
     ];
     table
         .iter()

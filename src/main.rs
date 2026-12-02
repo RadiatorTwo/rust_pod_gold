@@ -10,6 +10,7 @@ mod frame_picture;
 mod frames;
 mod hooks;
 mod hud;
+mod light;
 mod mixer;
 mod options;
 mod pad;
