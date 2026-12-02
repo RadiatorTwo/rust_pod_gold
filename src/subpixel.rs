@@ -101,15 +101,25 @@ struct Fine {
     dy: f32,
 }
 
-/// The last projection's vertices, by key.
-static PROJECTED: Mutex<Vec<Fine>> = Mutex::new(Vec::new());
-/// The vertices the near plane's clipping made for the polygon drawn now: whole pixels, z as
-/// in the record, exact place (often beyond the view, where Glide's tables do not reach).
-static NEAR_CLIPPED: Mutex<Vec<SkyPoint>> = Mutex::new(Vec::new());
-/// The vertices of the polygon drawn now that the clipping made (or the sky's), with their oow
-/// as the clipping interpolated it (NaN: not known). Two of them can lie on the same whole
-/// pixel (a thin polygon at the view's edge); the oow tells them apart.
-static POLYGON: Mutex<Vec<(Fine, f32)>> = Mutex::new(Vec::new());
+/// What `vertex` looks up, under one lock (it runs for every vertex drawn, ~2.6 million a
+/// second: three locks were ~6% of the game thread).
+struct Verts {
+    /// The last projection's vertices, by key.
+    projected: Vec<Fine>,
+    /// The vertices the near plane's clipping made for the polygon drawn now: whole pixels, z
+    /// as in the record, exact place (often beyond the view, where Glide's tables do not reach).
+    near_clipped: Vec<SkyPoint>,
+    /// The vertices of the polygon drawn now that the clipping made (or the sky's), with their
+    /// oow as the clipping interpolated it (NaN: not known). Two of them can lie on the same
+    /// whole pixel (a thin polygon at the view's edge); the oow tells them apart.
+    polygon: Vec<(Fine, f32)>,
+}
+
+static VERTS: Mutex<Verts> = Mutex::new(Verts {
+    projected: Vec::new(),
+    near_clipped: Vec::new(),
+    polygon: Vec::new(),
+});
 /// A point of the sky polygon: its record's whole pixels and depth, and its exact place.
 #[derive(Clone, Copy, Default)]
 struct SkyPoint {
@@ -192,10 +202,11 @@ pub fn project(c: &mut Cpu) {
     let (xs, ys, zs, out_x, out_y, n) =
         (c.r[EAX], c.r[EBX], c.r[ESI], c.r[EDI], c.r[EDX], c.r[ECX]);
     call_original(c, PROJECT.at());
-    let mut last = PROJECTED.lock().unwrap();
+    let mut v = VERTS.lock().unwrap();
+    v.polygon.clear();
+    v.near_clipped.clear();
+    let last = &mut v.projected;
     last.clear();
-    POLYGON.lock().unwrap().clear();
-    NEAR_CLIPPED.lock().unwrap().clear();
     if !SUBPIXEL.get() {
         return;
     }
@@ -229,7 +240,8 @@ pub fn near_clip(c: &mut Cpu) {
         .collect();
     let out = c.r[EBX];
     call_original(c, NEAR_CLIP.at());
-    let mut clipped = NEAR_CLIPPED.lock().unwrap();
+    let mut v = VERTS.lock().unwrap();
+    let clipped = &mut v.near_clipped;
     clipped.clear();
     if !SUBPIXEL.get() || corners.is_empty() {
         return;
@@ -274,10 +286,8 @@ pub fn near_clip(c: &mut Cpu) {
 }
 
 /// The exact place of a vertex the near plane's clipping made, by its whole pixels and z.
-fn near_clipped(at: (i32, i32), z: i32) -> Option<(f64, f64)> {
-    NEAR_CLIPPED
-        .lock()
-        .unwrap()
+fn near_clipped(clipped: &[SkyPoint], at: (i32, i32), z: i32) -> Option<(f64, f64)> {
+    clipped
         .iter()
         .find(|p| p.at == at && p.z == z)
         .map(|p| p.exact)
@@ -294,9 +304,10 @@ fn projected_at(last: &[Fine], k: u64, z: f64) -> impl Iterator<Item = (f64, &Fi
 
 /// The exact place of a vertex record (whole pixels x, y at +0, z at +0x20 before the
 /// clipping): from the last projection, else its whole pixels.
-fn exact_record(last: &[Fine], r: u32) -> (f64, f64) {
+fn exact_record(v: &Verts, r: u32) -> (f64, f64) {
+    let last = &v.projected;
     let (px, py) = (rd_i32(r), rd_i32(r + 4));
-    if let Some(exact) = near_clipped((px, py), rd_i32(r + 0x20)) {
+    if let Some(exact) = near_clipped(&v.near_clipped, (px, py), rd_i32(r + 0x20)) {
         return exact;
     }
     let whole = (px as f64, py as f64);
@@ -325,9 +336,9 @@ pub fn clip(c: &mut Cpu) {
         })
         .collect();
     let exact: Vec<(f64, f64)> = {
-        let last = PROJECTED.lock().unwrap();
+        let v = VERTS.lock().unwrap();
         (0..n)
-            .map(|i| exact_record(&last, records + i * RECORD))
+            .map(|i| exact_record(&v, records + i * RECORD))
             .collect()
     };
     let attributes: Vec<Attributes> = (0..n)
@@ -349,7 +360,8 @@ pub fn clip(c: &mut Cpu) {
             made.push((side, r, along));
         }
     }
-    let mut polygon = POLYGON.lock().unwrap();
+    let mut v = VERTS.lock().unwrap();
+    let polygon = &mut v.polygon;
     polygon.clear();
     let mut sides: Vec<Side> = Vec::new();
     for m in &made {
@@ -627,11 +639,11 @@ pub fn sky_draw(c: &mut Cpu) {
     let ours = SUBPIXEL.get() && mem().rd32(c.r[ESP]) == SKY_CALL_RETURN.at();
     if ours {
         let p = sky_vertices(c.r[ESP] + 4, records, n);
-        *POLYGON.lock().unwrap() = p;
+        VERTS.lock().unwrap().polygon = p;
     }
     call_original(c, SKY_DRAW.at());
     if ours {
-        POLYGON.lock().unwrap().clear();
+        VERTS.lock().unwrap().polygon.clear();
     }
 }
 
@@ -700,9 +712,9 @@ pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
         -1.0
     };
     // the near plane's clipping's, by whole pixel and z
-    let near = NEAR_CLIPPED
-        .lock()
-        .unwrap()
+    let v = VERTS.lock().unwrap();
+    let near = v
+        .near_clipped
         .iter()
         .filter(|p| (p.z as f64 - z).abs() <= 0.5)
         .find_map(|p| {
@@ -713,15 +725,15 @@ pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
         return Some((x + p.dx, y + p.dy));
     }
     let found = {
-        let last = PROJECTED.lock().unwrap();
+        let last = &v.projected;
         // oow is an f32: z to about 1e-7 of it
-        projected_at(&last, k, z)
+        projected_at(last, k, z)
             .filter(|&(d, _)| d <= 1.0 + z * 1e-6)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, p)| *p)
     };
     let found = found.or_else(|| {
-        let polygon = POLYGON.lock().unwrap();
+        let polygon = &v.polygon;
         // the clipping's: by its oow among those near (the game may still move one by a whole
         // pixel after the clipping, and two may share one), else the sky's by place
         let near = |p: &&(Fine, f32)| {
@@ -757,7 +769,8 @@ pub fn vertex(x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
 
 /// A picture is done: nothing of it stays for the next (menus draw at the same places).
 pub fn picture_done() {
-    PROJECTED.lock().unwrap().clear();
-    POLYGON.lock().unwrap().clear();
-    NEAR_CLIPPED.lock().unwrap().clear();
+    let mut v = VERTS.lock().unwrap();
+    v.projected.clear();
+    v.polygon.clear();
+    v.near_clipped.clear();
 }

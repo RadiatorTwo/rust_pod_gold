@@ -155,6 +155,16 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   A savestate loads only on the track it was made on (Circuits\*.BL4, `is_mission_file`) and
   in a race started the same way (heap, objects, textures). Tested: saved at 22.9 s on Beltane,
   loaded in another run at 8 s (640x480 and 1280x960), the race goes on from there
+- [x] speed (performance review, 2026-12-02, race on Beltane, VSync off, Max FPS Unlimited):
+  156 -> ~280 fps. The game's lighting (0x425e88) called a 6-instruction function (0x4dabb0)
+  31 million times a second, each call ~100 host instructions of storing and loading the
+  state: the lifter now lifts small functions into their callers (`Lifter::inline_call`, up to
+  24 instructions, not hooked, no jump out; `RUSTPODGOLD_NO_INLINE=1` to compare; test
+  crates/recomp/tests/inline.rs): 156 -> 238. Pictures in between copied all 2.3 MB of the
+  static data there and back (tween::Statics kept one buffer for POD's two ranges): -> 280.
+  subpixel.rs: one lock instead of three (no measurable change; ~20 ns a vertex, 2.6 million
+  a second). A Rust hook of 0x425e88 is not worth it now: what is left there waits for memory
+  (the light lists' pointers) and is the light records' x87 work (0x4dabf8)
 
 ## Open
 
