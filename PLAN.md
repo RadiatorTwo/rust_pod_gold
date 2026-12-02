@@ -184,7 +184,9 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   ~9 of them with lights: light.rs gives it a list of only those while it runs (the same
   result: compared over 300000 parts). 0x425e88 20.6 % -> 6.3 % of the game thread. Tried and
   dropped: the lights once per logic frame (they differ between pictures, cars' lights: up to
-  2500 of 16383). Next: 0x4dabf8 (a light's contribution, x87) 16 %
+  2500 of 16383). Then a group's cone lights (0x4dabb0 with 0x4dabf8, x87, 16 %) in Rust,
+  doubles in the game's order (the same bits over 71 million sums): ~325 -> ~355 fps. The
+  profile is flat now: the fill 0x486ca4 6.6 %, 0x493160 6.4 %, 0x425e88 4.5 %
 
 ## Open
 

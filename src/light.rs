@@ -8,8 +8,13 @@
 //! were about a fifth of the game thread. While it runs the part's list holds only the groups
 //! with lights, in their order (the sum is of whole numbers: the same result, compared over
 //! 300000 parts: lights and registers alike); then the list is put back.
+//!
+//! The lights there are cones (0x4dabf8, x87): a group's sum (0x4dabb0) is done here in
+//! doubles, the same operations in the same order (the game's x87 rounds to 53 bits: the same
+//! bits, compared over 71 million sums: sums, registers, its scratch double). Groups with a
+//! light of another kind run the game's.
 
-use recomp::rt::{Cpu, EBX, call_original};
+use recomp::rt::{Cpu, EBX, ECX, EDI, EDX, ESI, ESP, call_original};
 use recomp::ver::Us;
 use std::sync::atomic::{AtomicU32, Ordering};
 use win32::platform::{alloc, mem};
@@ -24,6 +29,94 @@ const LIGHTS: u32 = 0x30;
 const MAX_GROUPS: u32 = 1024;
 /// Guest memory for the shortened list.
 static LIST: AtomicU32 = AtomicU32::new(0);
+
+/// A group's lights summed: esi the list (records, count), edi the point (3 x i32), ecx the
+/// sum (an i32 each light's part is added to). Each record's function ([record + 0x3c]) is
+/// called with esi the record (it advances esi by 0x40) and gives its part in ebx. Leaves esi
+/// and edx at the list's end, ebx the last part.
+pub const LIGHT_SUM: Us = Us(0x4dabb0);
+/// The light records' function of the lights here (a cone).
+const CONE: Us = Us(0x4dabf8);
+const RECORD: u32 = 0x40;
+const CALL: u32 = 0x3c;
+/// 0x4dabf8's constants (doubles) and its scratch double.
+const K_SCALE: Us = Us(0x4f19d0);
+const K_NEAR: Us = Us(0x4f19b0);
+const K_ROUND: Us = Us(0x4f19d8);
+const SCRATCH: Us = Us(0x4f19a0);
+
+fn rd_f64(a: u32) -> f64 {
+    let m = mem();
+    f64::from_bits(m.rd32(a) as u64 | (m.rd32(a + 4) as u64) << 32)
+}
+
+fn wr_f64(a: u32, v: f64) {
+    let m = mem();
+    m.wr32(a, v.to_bits() as u32);
+    m.wr32(a + 4, (v.to_bits() >> 32) as u32);
+}
+
+/// 0x4dabf8: a cone light's part at point `p` (record `rec`; its light's place at [rec + 8]
+/// +0, its axes at +0xc (x row), +0x18 (y row), +0x24 (depth row); i32), the same operations
+/// in the same order in doubles. Also its scratch double, as it leaves it (None: untouched).
+fn cone(rec: u32, p: [i32; 3], k: (f64, f64, f64)) -> (u32, Option<f64>) {
+    let m = mem();
+    let o = m.rd32(rec + 8);
+    let i = |a: u32| m.rd32(a) as i32 as f64;
+    let (k_scale, k_near, k_round) = k;
+    let dx = p[0] as f64 - i(o);
+    let dy = p[1] as f64 - i(o + 4);
+    let dz = p[2] as f64 - i(o + 8);
+    let depth = (i(o + 0x28) * dy + i(o + 0x24) * dx + i(o + 0x2c) * dz) * k_scale;
+    let reach = i(rec + 0xc);
+    if !(reach > depth) || k_near >= depth {
+        return (0, None);
+    }
+    let d2 = depth * depth;
+    let u = (i(o + 0x10) * dy + i(o + 0xc) * dx + i(o + 0x14) * dz) * k_scale;
+    let v = (i(o + 0x18) * dx + i(o + 0x1c) * dy + i(o + 0x20) * dz) * k_scale;
+    let w = d2 * rd_f64(rec + 0x28) - u * u;
+    let v2 = v * v;
+    if v2 >= w {
+        return (0, Some(d2));
+    }
+    let y = (w - v2) * rd_f64(rec + 0x30) * i(rec + 0x10) + k_round;
+    (y.to_bits() as u32, Some(y))
+}
+
+pub fn light_sum(c: &mut Cpu) {
+    let m = mem();
+    let (list, point, sum) = (c.r[ESI], c.r[EDI], c.r[ECX]);
+    let (records, n) = (m.rd32(list), m.rd32(list + 4));
+    let cone_at = CONE.at();
+    if (0..n).any(|k| m.rd32(records + k * RECORD + CALL) != cone_at) {
+        call_original(c, LIGHT_SUM.at());
+        return;
+    }
+    let p = [0, 4, 8].map(|o| m.rd32(point + o) as i32);
+    let k = (rd_f64(K_SCALE.at()), rd_f64(K_NEAR.at()), rd_f64(K_ROUND.at()));
+    let start = m.rd32(sum);
+    let mut total = start;
+    let mut last = c.r[EBX];
+    let mut scratch = None;
+    for r in 0..n {
+        let (part, s) = cone(records + r * RECORD, p, k);
+        total = total.wrapping_add(part);
+        last = part;
+        scratch = s.or(scratch);
+    }
+    let end = records.wrapping_add(n << 6);
+    m.wr32(sum, total);
+    if let Some(s) = scratch {
+        wr_f64(SCRATCH.at(), s);
+    }
+    if n > 0 {
+        c.r[EBX] = last;
+    }
+    c.r[ESI] = end;
+    c.r[EDX] = end;
+    c.r[ESP] += 4;
+}
 
 pub fn light_part(c: &mut Cpu) {
     let m = mem();
