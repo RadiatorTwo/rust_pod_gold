@@ -41,6 +41,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::mixer::SET_EFFECT_MODE, crate::mixer::set_effect_mode),
         (crate::upright::SKY, crate::upright::sky),
         (crate::shadow::PLACE, crate::shadow::place),
+        (crate::frame_picture::BLIT, crate::frame_picture::blit),
     ];
     table
         .iter()

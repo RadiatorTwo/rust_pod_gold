@@ -146,8 +146,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   flat: ~16 texels), but the anisotropic filter reads the much finer level of the short side:
   only brown. Now the GPU's level (EXT_texture_filter_anisotropic) and the margin per axis.
   The original (no mipmaps, FILTER 0) never had it. Beyond the GPU's anisotropy (more than
-  16:1) the shader takes up to 8 samples of its own along the long side (no difference seen
-  yet at the saved place; "blurry on steep parts" reported, place still to find)
+  16:1) the shader takes up to 8 samples of its own along the long side
 - [x] savestates (test tool, feature `cheats`): Shift+F5 saves the race, Shift+F9 loads it (also
   "save", "load" in RUSTPODGOLD_INPUT), into game_files/POD/savestate.bin. Made and loaded at
   the start of the race loop's time step (0x4b0554 from 0x49d960, before the pictures), so a
@@ -165,17 +164,19 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   subpixel.rs: one lock instead of three (no measurable change; ~20 ns a vertex, 2.6 million
   a second). A Rust hook of 0x425e88 is not worth it now: what is left there waits for memory
   (the light lists' pointers) and is the light records' x87 work (0x4dabf8)
+- [x] white dots and dashes on the intro's frame picture (DATA\BINARY\VIDEO\PLAK3DFX.BBM, 24
+  bits, 512x384, copied into Glide's LFB by 0x4a5e50 from 0x461118): not in the picture (its
+  brightest pixel is ~220), but our Glide layer's: the LFB for writing starts as
+  `LFB_UNTOUCHED` (565 0x0821) and only changed words are drawn, so the ~500 pixels whose
+  colour came out as exactly 0x0821 were not drawn, and the white under them showed through.
+  frame_picture.rs: such source colours (palette or 24 bits) get one step of green more while
+  0x4a5e50 copies (the videos' frames too); near-white pixels around the frame 6823 -> 0
 
 ## Open
 
 - sound effects (src/mixer.rs): heard (cheat "effect", Shift+F1, feature cheats, steps through
   the modes) and set by a track in a race (log "sound effect mode 2", then 0); which track sets
-  which mode not yet noted. Dolby: the game's own option (Options, sound)
-- the intro's frame picture (DATA\BINARY\VIDEO\PLAK3DFX.BBM) has single pure white pixels
-  along its parts' edges: the game decodes the file itself and writes it into Glide's LFB
-  (0x4a6084: grLfbLock write-only, back buffer, 565, no pixel pipeline, so no chroma key):
-  they are in the original's picture too. Could be filtered (isolated white pixels take their
-  neighbours' colour) if wanted
+  which mode not noted (not needed). Dolby: the game's own option (Options, sound)
 
 ## Learned
 

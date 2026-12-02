@@ -21,6 +21,8 @@
 0x48f530 video_open  AVIFileOpenA, every stream by AVIFileGetStream, AVIStreamGetFrameOpen(stream, null) for the video
 0x48f9d0 video_draw_dib  DrawDibDraw of the frame (packed DIB, bits after the header) into the window's DC [0x5b1064]
 0x48fbd8 video_draw  copies the 24-bit bottom-up DIB from AVIStreamGetFrame to the screen (0x4a5e50)
+0x4a5e50 lfb_blit  a picture scaled into Glide's LFB (565): eax top row (bottom-up), edx width, ebx height, ecx x; stack y, bits (8 palette BGRx / 24 BGR), palette, width, height drawn; hooked (frame_picture.rs)
+0x460ee0 picture_draw?  draws a picture file (eax, from 0x48fcab: the intro's frame PLAK3DFX.BBM, 24 bits, 512x384) by 0x4a5e50 (returns to 0x461118)
 0x48ff48 video_loop?  frame by the clock (AVIStreamTimeToSample), polls the sound headers' WHDR_DONE
 0x490664 video_sound_open  waveOutOpen with the stream's format (MS ADPCM), CALLBACK_WINDOW; "sound driver busy" when it fails
 0x49cc5f startup_videos  logo.AVI (DrawDib mode first, then copied), intro (Ubi.ini PlayIntroAtStart)
