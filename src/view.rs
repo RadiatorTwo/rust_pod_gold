@@ -8,7 +8,9 @@
 //! track's file, read by 0x4649f4): from the camera behind the car whole surfaces were missing,
 //! the clear colour flashed through. While a view is drawn every sector's list holds all
 //! sectors: the others first, farthest first, then its own list in its order (the translucent
-//! polygons are drawn in that order). The frustum test (with twice the margin) and the
+//! polygons are drawn in that order). Left out are the sectors no list names: the game never
+//! draws them, and they are made only of untextured polygons in a flat colour (blue-green and
+//! grey walls and road over the real ones, seen on the canyon track). The frustum test (with twice the margin) and the
 //! per-polygon tests still cull what is not seen. The logic keeps the track's lists (they decide
 //! which objects run). Measured on Beltane straight on: the clear colour showed through ~700
 //! pixels a picture (1280x960), now ~150, most of that a face the track itself lacks.
@@ -123,15 +125,21 @@ pub fn visibility_load(c: &mut Cpu) {
             (lo + hi) / 2.0
         })
     };
-    for i in 0..n {
-        let s = sector(i);
-        // sectors beyond the file's lists have none (their count is not set)
+    // a sector's own list; sectors beyond the file's lists have none (their count is not set)
+    let own_list = |s: u32| -> Vec<u32> {
         let (count, pointer) = (m.rd32(s + LIST_COUNT), m.rd32(s + LIST));
-        let own: Vec<u32> = if pointer == 0 || count > n {
+        if pointer == 0 || count > n {
             Vec::new()
         } else {
             (0..count).map(|k| m.rd32(pointer + 4 * k)).collect()
-        };
+        }
+    };
+    // the sectors some list names (the others are flat-coloured stand-ins the game never draws)
+    let listed: std::collections::HashSet<u32> = (0..n).flat_map(|i| own_list(sector(i))).collect();
+    for i in 0..n {
+        let s = sector(i);
+        let (count, pointer) = (m.rd32(s + LIST_COUNT), m.rd32(s + LIST));
+        let own = own_list(s);
         let at = centre(s);
         let dist = |o: u32| {
             let p = centre(o);
@@ -139,7 +147,7 @@ pub fn visibility_load(c: &mut Cpu) {
         };
         let mut others: Vec<u32> = (0..n)
             .map(sector)
-            .filter(|&o| o != s && !own.contains(&o))
+            .filter(|&o| o != s && listed.contains(&o) && !own.contains(&o))
             .collect();
         others.sort_by(|&a, &b| dist(b).total_cmp(&dist(a)));
         others.extend(&own);

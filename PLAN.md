@@ -91,6 +91,11 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   full detail. Measured: clear colour through ~700 pixels a picture before, ~150 after (a face
   the track lacks). F10, Advanced: "Draw distance", "Car detail" (on; the LOD distances are
   read at run time: `imm_fields`), and "Sub-pixel geometry" moved there
+- [x] flat blue-green and grey walls and road on the canyon track (since the draw distance): the
+  sectors no visibility list names (there 38, 43, 44, 59, 70, 97..100) are made only of
+  untextured polygons (polygon flag 0x40 clear: the fill 0x486ca4 takes grConstantColorValue,
+  CCRGB); the game never draws them. The extended lists leave them out. Found with a recording
+  (texture.txt): every listed sector all textured, every unlisted one all flat
 - [-] gaps filled (removed 2026-11-30): the clear colour's pixels took the colour around them
   (win32 fill.rs, `glide::fill_holes` after each view). With the far draw distance and the
   narrower field of view hardly any gaps remain; the filling itself made artefacts (smears
