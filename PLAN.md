@@ -202,7 +202,20 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- nothing open now (see 3. Playing: the whole game played through)
+- Issue #5 (v0.5.0 report): sound fixed (see Learned, 2026-12-05), canyon textures fixed
+  (1c03644). Left: "saving in a running championship is not possible, progress is lost".
+  Known so far (2026-12-05): championships are saved in Data\ChShip\POD0.NS..POD15.NS (the
+  folder is missing in game_files, the installer made it empty; CreateFileA makes it when
+  writing). Single player -> "Wettkampf" (190,118) shows the 16 slots (the load list) with
+  OK / Zurück / Dazu; Dazu (481,370) -> car (OK 410,436) -> track (OK 455,372) -> race. The
+  save is 0x46623c (opens the file for writing, 32-byte head, rest), called only from menu code
+  at 0x434b97 after a name was typed (length > 0, slot at [esp+100h]). Pause -> "Wettkampfmenü"
+  -> Ja ends the championship unsaved (the original asks the same). Not reached yet: the screen
+  after a finished championship race (a scripted race could not be finished: a 1-lap hack
+  ([0x668198] = laps, lap = low nibble of [0x4fbd8c + player*0xbc], player [0x6699c0]) with
+  the throttle held stuck at a wall). Next: the user records a championship race to its end
+  plus the save attempt (RUSTPODGOLD_RECORD=save.txt) and says what happens; replay it with the
+  same settings, watch CreateFileA/ChShip and the name input (WM_CHAR).
 
 ## Learned
 
