@@ -71,6 +71,12 @@ pub fn pages() -> Vec<Page> {
                     || crate::pad::STICK_PEDALS.get(),
                     |on| crate::pad::STICK_PEDALS.set(on),
                 ),
+                Row::on_off(
+                    "Save every race",
+                    "A championship can be saved after every race; off: the original's every fourth",
+                    || crate::championship::SAVE_EVERY_RACE.get(),
+                    |on| crate::championship::SAVE_EVERY_RACE.set(on),
+                ),
             ],
         },
     ]

@@ -45,6 +45,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::frame_picture::BLIT, crate::frame_picture::blit),
         (crate::light::LIGHT_PART, crate::light::light_part),
         (crate::light::LIGHT_SUM, crate::light::light_sum),
+        (crate::championship::STATS_EVENT, crate::championship::stats_event),
     ];
     table
         .iter()
@@ -139,3 +140,4 @@ fn frame_time_step(c: &mut Cpu) {
 
 #[allow(dead_code)]
 fn _example(_c: &mut Cpu) {}
+

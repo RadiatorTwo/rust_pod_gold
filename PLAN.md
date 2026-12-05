@@ -202,22 +202,16 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- Issue #5 (v0.5.0 report): sound fixed (see Learned, 2026-12-05), canyon textures fixed
-  (1c03644). Left: "saving in a running championship is not possible, progress is lost".
-  Known so far (2026-12-05): championships are saved in Data\ChShip\POD0.NS..POD15.NS (the
-  folder is missing in game_files, the installer made it empty; CreateFileA makes it when
-  writing). Single player -> "Wettkampf" (190,118) shows the 16 slots (the load list) with
-  OK / Zurück / Dazu; Dazu (481,370) -> car (OK 410,436) -> track (OK 455,372) -> race. The
-  save is 0x46623c (opens the file for writing, 32-byte head, rest), called only from menu code
-  at 0x434b97 after a name was typed (length > 0, slot at [esp+100h]). Pause -> "Wettkampfmenü"
-  -> Ja ends the championship unsaved (the original asks the same). Not reached yet: the screen
-  after a finished championship race (a scripted race could not be finished: a 1-lap hack
-  ([0x668198] = laps, lap = low nibble of [0x4fbd8c + player*0xbc], player [0x6699c0]) with
-  the throttle held stuck at a wall). Next: the user records a championship race to its end
-  plus the save attempt (RUSTPODGOLD_RECORD=save.txt) and says what happens; replay it with the
-  same settings, watch CreateFileA/ChShip and the name input (WM_CHAR).
-
 ## Learned
+
+- Championship saving (issue #5, 2026-12-05): not a port bug. The statistics screen after a
+  championship race (menu 60, set up by 0x43404a) lets Save be pressed only after every fourth
+  race ([0x6681ac] = 3, 7, 11; it only counts up when the race was won), so after the others the
+  button stays dark and quitting loses the progress, also in the original. Save leads to the 16
+  slots (menu 45), the name, then Data\ChShip\PODn.NS (works, the folder is made). F10 Game
+  "Save every race" (on) makes it pressable after every race but the last; a save loads back to
+  the same statistics screen and race. Scripted name input needs `char@` events (keys give no
+  WM_CHAR).
 
 - Sound late and with gaps (issue #5, 2026-12-05): the game keeps 100 buffers of 10 ms written
   to waveOut ([0x4ed268], written at 0x4c4d40) and mixes one when one is done, so every sound

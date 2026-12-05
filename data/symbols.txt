@@ -90,3 +90,13 @@
 0x425e88 light_vertices?  per drawn track part (~175 a picture): for each point and each light group ([ebx+0x28] groups, [ebx+0x2c] list; a group's lights at +0x30) 0x4dabb0, the sum clamped to 0..0x3ffe (or 0x1fff), into 0x656a30; ret 8; hooked (light.rs: only the groups with lights)
 0x4dabb0 light_sum  esi = list (+0 records of 0x40, +4 count): for each record call [record+0x3c] (it advances esi by 0x40), add ebx to [ecx]; mostly an empty list (31 million calls a second at 156 fps); hooked (light.rs: cone lights in Rust)
 0x4dabf8 light_cone  a light record's part at point edi (x87, 53 bits): its place and axes at [rec+8] (+0 place, +0xc/+0x18/+0x24 rows), depth*[0x4f19d0] between [0x4f19b0] and [rec+0xc], (d^2*[rec+0x28] - u^2 - v^2)*[rec+0x30]*[rec+0x10] rounded, in ebx; esi += 0x40; done in Rust (light.rs)
+0x42da00 menu_item_state  [menu eax].item edx state (+0x70) = ebx: 1 can be pressed, 0 dark, -1 not shown
+0x42df98 menu_item_flag_clear?  [menu eax].item edx +0x7c = 0
+0x42dfc0 menu_item_flag_set?  [menu eax].item edx +0x7c = 1
+0x4fca1c menus  64 menu pointers; a menu's item count +0x50, items (pointers, 0xfc bytes each) +0x54; item: rectangle y1 y2 x1 x2, text +0x10, callback +0x68, state +0x70, type +0x74 (0xb: leads to the menu at +0x84)
+0x4fcb44 current_menu  index into 0x4fca1c; 0x4fcb48 the item with the focus
+0x4ed330 menu_callbacks  the callbacks menu files name by index ([0x4fcb64] after 0x428d48 loads the menus)
+0x43404a stats_event  the statistics screen (menu 60) after a championship race: button states; Save (item 9) only after every fourth race ([0x6681ac] 3, 7, 11, not the last, [0x668184] & 7 = 0, [0x668189] & 0x18 = 0, [0x4ee110] != 0); hooked: championship.rs (Save every race)
+0x434a58 championship_save_slot  menu 45 (16 slots) callback: name input (0x42ec40), then 0x46623c writes Data\ChShip\PODn.NS
+0x468358 cheat_enable_save  a typed cheat word (0x467990 compares) makes menu 60's Save pressable
+0x6681ac championship_race  index of the race to win next (stays when the race was not won); [0x6681a8] the number of races (16)

@@ -68,6 +68,7 @@ and down). The menus work with the D-pad, A and B.
 - Upright verticals: less of the camera's downward tilt, walls more upright
 - Gamepads (XInput layout, see above)
 - The game's language chosen in the settings (English, French, German, Italian, Spanish)
+- A championship can be saved after every race (the original: only after every fourth)
 
 Every improvement can be switched back to the original's behaviour in the settings.
 
@@ -83,7 +84,7 @@ switch the page, F10 or Esc closes it. Everything applies at once.
   damage
 - **Advanced:** field of view, sub-pixel geometry, upright verticals, draw distance, shadows,
   car detail
-- **Game:** language, stick pedals
+- **Game:** language, stick pedals, save every race
 
 ## Building
 
