@@ -1,7 +1,7 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
 //! resolution, vsync, frame rate limit, pictures, widescreen), the HUD (hud.rs: its parts
 //! in the corners, each shown or hidden), the game's language, and Advanced (field of view,
-//! sub-pixel geometry, upright verticals, draw distance, shadows, quick sound, car detail). Saved in the
+//! sub-pixel geometry, upright verticals, draw distance, shadows, quick sound, car detail, collision boxes). Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -58,6 +58,12 @@ pub fn pages() -> Vec<Page> {
                     "Cars always with their full model; off: simpler ones from a short distance",
                     || crate::view::CAR_DETAIL.get(),
                     |on| crate::view::CAR_DETAIL.set(on),
+                ),
+                Row::on_off(
+                    "Collision boxes",
+                    "Cars touch where their bodies do; off: the original's (they bounce off with a gap)",
+                    || crate::collision::EXACT.get(),
+                    |on| crate::collision::EXACT.set(on),
                 ),
             ],
         },

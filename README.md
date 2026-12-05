@@ -66,6 +66,7 @@ and down). The menus work with the D-pad, A and B.
 - The whole track drawn far ahead (no scenery popping in, no gaps), cars always with their
   full model, car shadows always on the ground
 - Upright verticals: less of the camera's downward tilt, walls more upright
+- Cars collide where their bodies touch (the original bounced them off with a wide gap)
 - Gamepads (XInput layout, see above)
 - The game's language chosen in the settings (English, French, German, Italian, Spanish)
 - A championship can be saved after every race (the original: only after every fourth)
@@ -83,7 +84,7 @@ switch the page, F10 or Esc closes it. Everything applies at once.
   its own: place, lap, standings, lap times, split times, race clock, bars, speed and gear,
   damage
 - **Advanced:** field of view, sub-pixel geometry, upright verticals, draw distance, shadows,
-  car detail
+  quick sound, car detail, collision boxes
 - **Game:** language, stick pedals, save every race
 
 ## Building

@@ -46,6 +46,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::light::LIGHT_PART, crate::light::light_part),
         (crate::light::LIGHT_SUM, crate::light::light_sum),
         (crate::championship::STATS_EVENT, crate::championship::stats_event),
+        (crate::collision::BOX_OVERLAP, crate::collision::box_overlap),
     ];
     table
         .iter()

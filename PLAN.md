@@ -199,6 +199,14 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   copy; subpixel's near-clipped vertices get their keys once when clipped, not for every
   vertex drawn. Left: light_sum and vertex ~9 % each (the lookups themselves), 0x493160 and
   the fill functions spread over many instructions (no hot spot)
+- [x] car collisions (2026-12-05): cars bounced off with a wide gap. 0x420678 (both cars'
+  boxes, called per pair by 0x421a9c via 0x4213ac) projects the boxes only on the line
+  between their centres and returns that overlap as the depth both cars are pushed apart by:
+  side by side and a little apart in length they "touch" while far apart (measured: 718
+  contacts in a race start, 140 of them real overlaps, depths up to 1.8 units with the boxes
+  apart; a box is ~6.3 to 7.2 x 2.9 to 3.3 x 1.2 units). collision.rs tests every separating axis (3 + 3
+  sides, 9 crossings) and pushes apart along the least overlap (F10 Advanced "Collision
+  boxes"; off: the original's)
 
 ## Open
 
