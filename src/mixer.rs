@@ -25,9 +25,28 @@ use recomp::rt::{Cpu, EAX, ESI, ESP, call_original};
 use recomp::ver::Us;
 use std::sync::Mutex;
 use win32::platform::mem;
+use win32::platform::setting::Setting;
 
 /// The mixer: esi = the output buffer, eax = its size in bytes. Keeps all registers.
 pub const MIX: Us = Us(0x4dc10a);
+
+/// The sound's start (waveOutOpen, then [BUFFERS] silent buffers written).
+pub const SOUND_OPEN: Us = Us(0x4c4d40);
+/// How many buffers of 10 ms the game keeps written ahead: each one mixed when one is done, so
+/// what it mixes is heard that much later. The game's 100 made every sound a second late.
+const BUFFERS: Us = Us(0x4ed268);
+/// The port's: 60 ms ahead, enough for the render lock the sound thread waits for (held up to
+/// ~55 ms while the game loads).
+const FEW_BUFFERS: u32 = 6;
+
+pub static LOW_LATENCY: Setting = Setting::new("LowSoundLatency", "LOW_SOUND_LATENCY", true);
+
+pub fn sound_open(c: &mut Cpu) {
+    if LOW_LATENCY.get() {
+        mem().wr32(BUFFERS.at(), FEW_BUFFERS);
+    }
+    call_original(c, SOUND_OPEN.at());
+}
 
 /// The processor's kind (2: with MMX), asked only by the reading of the "Dolby" option
 /// (0x46d5d3): without MMX the option stays off.

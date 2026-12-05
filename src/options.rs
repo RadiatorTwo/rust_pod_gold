@@ -1,7 +1,7 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
 //! resolution, vsync, frame rate limit, pictures, widescreen), the HUD (hud.rs: its parts
 //! in the corners, each shown or hidden), the game's language, and Advanced (field of view,
-//! sub-pixel geometry, upright verticals, draw distance, shadows, car detail). Saved in the
+//! sub-pixel geometry, upright verticals, draw distance, shadows, quick sound, car detail). Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -46,6 +46,12 @@ pub fn pages() -> Vec<Page> {
                     "Car shadows always on the ground; off: the original's (they vanish now and then)",
                     || crate::shadow::SHADOW_GROUND.get(),
                     |on| crate::shadow::SHADOW_GROUND.set(on),
+                ),
+                Row::on_off(
+                    "Quick sound",
+                    "Sounds 60 ms after what makes them; off: the original's second (from the next start)",
+                    || crate::mixer::LOW_LATENCY.get(),
+                    |on| crate::mixer::LOW_LATENCY.set(on),
                 ),
                 Row::on_off(
                     "Car detail",

@@ -206,6 +206,19 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Learned
 
+- Sound late and with gaps (issue #5, 2026-12-05): the game keeps 100 buffers of 10 ms written
+  to waveOut ([0x4ed268], written at 0x4c4d40) and mixes one when one is done, so every sound
+  was heard a second late. With fewer buffers, three things in the framework gave gaps (logged
+  now as "audio stream gap"): GetMessageA off the window thread did not wait (window::pump
+  returns at once there): the sound thread spun, taking the mixer's lock against the audio
+  callback all the time (likely the distortion on other machines); it also polled the CD, whose
+  lock was held while MCI_PLAY read the whole track (~155 MB); and the semaphores were unfair:
+  the game thread released its render lock [0x69b4e4] and took it again at once, the sound
+  thread waited up to 90 ms for it (Windows hands a released count to a waiting thread). Now:
+  a condvar wait for thread messages, the track read without the lock, semaphores first come
+  first served, and 6 buffers (F10 Advanced "Quick sound"; off: the original's 100). The render
+  lock is still held ~55 ms once while the game loads at its start (no sound then).
+
 - Fog: no version has it. WPOD3DFX has table fog code (0x4981d8: table 0x498110, grFogMode(2),
   grFogTable), but nothing calls it; a race only sets grFogMode(0). WPODD3D (Direct3D 1,
   execute buffers) sets no fog render state (0x1c, 0x22..0x26). The 3dfx version is the

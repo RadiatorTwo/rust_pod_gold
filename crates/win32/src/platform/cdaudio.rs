@@ -339,9 +339,11 @@ pub fn mci_send_command(c: &mut Cpu) -> u32 {
                     MCI_NOTIFY_ABORTED
                 },
             );
+            // read without the lock: a whole track takes a while (others poll meanwhile)
+            drop(st);
             super::dsound::cd_play(Arc::new(read(tracks, from, to)));
             if flags & MCI_NOTIFY != 0 {
-                st.notify = Some(m.rd32(p));
+                state().notify = Some(m.rd32(p));
             }
             return 0;
         }

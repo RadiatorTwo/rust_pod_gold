@@ -71,7 +71,9 @@
 0x4c5b4c voice_update  volume +0x14, pan +0x20, surround level +0x44, step glide +0x4c/+0x74
 0x4c5f54 voice_start  a free voice of 64 at 0x4f9714 set up from a sample
 0x4c4a78 voice_select  at most 10 loudest playing voices get +0x40 (mixed this buffer)
-0x4c526c sound_fill  buffer counter % 100: mixes 880 bytes (0x4c49c4) under the mutex [0x4fbd58], then waveOutWrite
+0x4c4d40 sound_open  waveOutOpen (22050 Hz 16-bit stereo, CALLBACK_THREAD), then [0x4ed268] silent buffers written; hooked: 6 buffers (mixer.rs, "Quick sound")
+0x4ed268 sound_buffers  buffers of [0x4ed270] = 880 bytes (10 ms) kept written ahead, 100 in the EXE: a second's latency
+0x4c526c sound_fill  buffer counter % [0x4ed268]: mixes 880 bytes (0x4c49c4) under the mutex [0x4fbd58], then waveOutWrite
 0x46d508 sound_options_read  Ubi.ini POD2_0: Dolby (into [0x500f70] only if 0x486a10 says MMX; hooked to say so), Stereo ([0x500f74], 0x4c6300 swaps pan)
 0x486a10 cpu_kind  2 with MMX (cpuid); hooked: 2 (mixer.rs)
 0x4981d8 fog_table_init  table fog (0x498110, grFogMode(2), grFogTable); nothing calls it
