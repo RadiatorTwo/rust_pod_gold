@@ -29,7 +29,7 @@ fn dead_zone(v: f32) -> f32 {
     }
 }
 
-/// Gas and brake also with the left stick's Y (F10, Game), off by default.
+/// Gas and brake also with the left stick's Y (F10, Gameplay), off by default.
 pub static STICK_PEDALS: Setting = Setting::new("StickPedals", "STICK_PEDALS", false);
 
 /// joyGetPosEx's axes: in a race X the left stick, Y gas (RT, up) and brake (LT, down), with

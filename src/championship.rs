@@ -2,7 +2,7 @@
 //! button (item 9, it leads to the 16 slots of menu 45, then the name, 0x434a58 writes
 //! Data\ChShip\PODn.NS). The original lets it be pressed only after every fourth race (race
 //! index [0x6681ac] 3, 7, 11; 0x434120): after the others it stays dark and does nothing, and
-//! quitting loses the races since (issue #5). With "Save every race" (F10, Game) it can be
+//! quitting loses the races since (issue #5). With "Save every race" (F10, Gameplay) it can be
 //! pressed after every race but the last, under the original's other conditions.
 
 use recomp::rt::{Cpu, call_original};

@@ -28,8 +28,11 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
   freely, with a test for the lifter (`crates/recomp/tests/`). recomp_kit's docs/GUIDE.md is
   the way through a new port, docs/LESSONS.md the known traps. A fix that other games need
   too: also into recomp_kit (ask the user).
-- `src/main.rs`: `Identity` (names, paths, registry key, CD) and `impl Game` (functions,
-  self-modifying code, hooks, extensions).
+- `src/lib.rs`: `Identity` (names, paths, registry key, CD) and `impl Game` (functions,
+  self-modifying code, hooks, extensions); `src/main.rs` runs it.
+- `launcher/`: the launcher (recomp_kit's `crates/launcher`, a workspace of its own), its look
+  in `launcher/src/look.rs`: suits the game but drawn by us, never a picture or font of the
+  game. Build: `cargo build --release --manifest-path launcher/Cargo.toml`.
 - `src/hooks.rs`: game functions replaced by Rust (`call_original` runs the game's own).
 - `data/symbols.txt`: what we know about the game's functions and data, by address.
 - Switches (prefix `RUSTPODGOLD_`): `TRACE_API=1` every import call, `TRACE_MSG=1` window
@@ -47,8 +50,9 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 
 - EXE: `game_files/POD/WPOD3DFX.EXE` (Glide 2, no MMX, Watcom: sections AUTO/DGROUP). The
   CD's content is in `game_files/POD/`, the CD image (`POD2_0.BIN`/`.CUE`, track 2 = music)
-  in `game_files/` (the kit finds the cue sheet there; without it the sound start-up fails).
-- Ubi.ini: `game_files/POD/WINDOWS/UbiSoft/Ubi.ini`, made by `write_ubi_ini` (main.rs).
+  in `game_files/`. The music is taken from it once into `game_files/Music` (Ogg Vorbis,
+  `win32::music`); without music the sound start-up fails.
+- Ubi.ini: `game_files/POD/WINDOWS/UbiSoft/Ubi.ini`, made by `write_ubi_ini` (lib.rs).
 - Threads: the main thread (window, game), a sound thread (waveOut with CALLBACK_THREAD,
   waits in GetMessageA for MM_WOM_DONE), a Glide/render thread synchronised by semaphores
   (ReleaseSemaphore/WaitForSingleObject around grBufferSwap, 0x4a32c7).

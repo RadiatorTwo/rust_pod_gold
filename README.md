@@ -27,18 +27,22 @@ Built with [recomp_kit].
 
 1. Download from the [releases]: `rust_pod_gold-...-windows-x64.zip` for Windows or
    `rust_pod_gold-...-linux-x64.tar.gz` for Linux (x86-64, OpenGL 3.3), and unpack it.
-2. Put an image of your POD Gold CD next to `rust_pod_gold.exe` (Linux: `rust_pod_gold`) or
-   into the `game_files` folder: the `.cue` sheet with its `.bin` file(s). The music is the
-   CD's audio track, so keep the `.cue` next to the `.bin`. An `.iso`, `.img` or `.mdf` has
-   the game's files but no music, and without a `.cue` the game stops with "Problem with
-   SoundDriver initialization". You can also copy the contents of the CD (or your installed
-   POD folder) into `game_files`; the `.cue` and `.bin` still have to be there or next to the
-   program.
-3. Start `rust_pod_gold.exe` (Linux: `./rust_pod_gold` in its folder). It finds the game,
-   checks the version, and sets it up in `game_files/POD`: `WPOD3DFX.EXE` and `DATA` (with
-   the videos), taken out of the CD image; the image stays where it is. Nothing in
-   `game_files` is ever deleted: remove other copies yourself once the game runs. The first
-   start compiles the game (kept in `game_files/POD/compiled.bin`), later starts are quick.
+2. Start `rust_pod_gold-launcher.exe` (Linux: `./rust_pod_gold-launcher`). On its Game page
+   choose an image of your POD Gold CD (Browse): the `.cue` sheet with its `.bin` file(s),
+   anywhere. Install takes the game out of it into `game_files/POD` (`WPOD3DFX.EXE` and
+   `DATA` with the videos) and the music, the CD's audio track, into `game_files/Music` as Ogg
+   Vorbis; the image stays where it is and is not needed after that. Play starts the game.
+3. The launcher's other pages are the settings (the same as F10 in the game, see below) and
+   backups of your saved games and settings.
+
+Without the launcher: put the CD image next to `rust_pod_gold.exe` (Linux: `rust_pod_gold`)
+or into the `game_files` folder and start `rust_pod_gold.exe`; it sets the game up the same
+way. You can also copy the contents of the CD (or your installed POD folder) into
+`game_files`; the music then needs the `.cue` with its `.bin` there or next to the program
+once. An `.iso`, `.img` or `.mdf` has the game's files but no music, and without music the
+game stops with "Problem with SoundDriver initialization". Nothing in `game_files` is ever
+deleted: remove other copies yourself once the game runs. The first start compiles the game
+(kept in `game_files/POD/compiled.bin`), later starts are quick.
 
 The Glide version of POD Gold is supported (`WPOD3DFX.EXE`, 1194496 bytes, SHA-256
 `031f003e...cbe7`); with any other, or without one, rust_pod_gold says so. Its messages go to
@@ -51,7 +55,7 @@ distribution has them. Linux has not been tested much yet.
 ### Gamepad
 
 Connect it before starting, then choose the steering wheel in Options, Controls. The left
-stick steers, RT is gas, LT brake (both analog; F10, Game, "Stick pedals" adds the stick's up
+stick steers, RT is gas, LT brake (both analog; F10, Gameplay, "Stick pedals" adds the stick's up
 and down). The menus work with the D-pad, A and B.
 
 ## What is new compared to the original
@@ -85,14 +89,19 @@ switch the page, F10 or Esc closes it. Everything applies at once.
   damage
 - **Advanced:** field of view, sub-pixel geometry, upright verticals, draw distance, shadows,
   quick sound, car detail, collision boxes
-- **Game:** language, stick pedals, save every race
+- **Gameplay:** language, stick pedals, save every race
 
 ## Building
 
 ```text
 cargo build --release --workspace
 cargo run --release -- path/to/WPOD3DFX.EXE
+cargo build --release --manifest-path launcher/Cargo.toml
 ```
+
+The launcher (`launcher/`, egui, a workspace of its own) goes next to the game's program
+(`launcher/target/release/rust_pod_gold-launcher` into `target/release`). Its look is drawn
+in `launcher/src/look.rs` from plain shapes and noise: no picture or font of the game.
 
 Without a path it sets up and uses `game_files` (next to rust_pod_gold.exe, else in the
 current folder) as above. `cargo test --release` needs no game files. How it works and what
@@ -101,7 +110,8 @@ is open: `CLAUDE.md` and `PLAN.md`.
 ## License
 
 MIT (the code here). The game and its files belong to their owners and are not part of this
-project.
+project. The launcher's font is Inter (SIL Open Font License 1.1, `launcher/assets/OFL.txt`,
+`Inter-OFL.txt` in a release).
 
 [recomp_kit]: https://github.com/RadiatorTwo/recomp_kit
 [releases]: https://github.com/RadiatorTwo/rust_pod_gold/releases

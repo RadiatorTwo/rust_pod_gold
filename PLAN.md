@@ -35,8 +35,16 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 - [x] setup from the CD or a CD image: an image (.cue/.bin, .iso...) in game_files or next to
   the program, a copied CD or installed game: `setup` copies DATA (`required`, the videos are
   in DATA\BINARY\VIDEO) and WPOD3DFX.EXE into game_files/POD; Ubi.ini is written with the
-  system's language (English, French, Spanish, German, Italian; else English); the cue sheet
-  stays where it is (cdaudio finds it in game_files or next to the program)
+  system's language (English, French, Spanish, German, Italian; else English); the music is
+  taken once from the cue sheet's audio track into game_files/Music as Ogg Vorbis
+  (recomp_kit's `win32::music`, at the launcher's install or the first start), cdaudio plays
+  only that
+- [x] launcher (recomp_kit's `crates/launcher`, `launcher/`): install from a CD image chosen
+  anywhere, the F10 pages outside the game, save backups, Play. Its look (`launcher/src/
+  look.rs`) suits the game's menus (rusty metal, bevelled plates, screws, an orange stripe,
+  steel buttons, green displays) but is drawn from shapes and a noise texture of its own; the
+  game crate is a library now (`src/lib.rs`: `GAME`) for it. F10's page "Game" is "Gameplay"
+  (the launcher's first page is "Game")
 - [x] settings menu (F10, src/options.rs): Display (fullscreen, resolution, VSync, Max FPS 30..360 or Unlimited,
   anti-aliasing, texture filter, frame rate display), Game (language: the system's or one of
   the five on the CD, written into Ubi.ini at every start)
@@ -140,7 +148,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   analog (0x415ad0, 0x418098); A/B gear up/down (the game's assignment). Menus: D-pad or stick
   as arrows, A Enter, B Escape, Start Enter; in a race Start pauses. Outside a race the axes
   rest (the game's lists moved with the triggers). The controls screen shows RT, LT, A, B...
-  (hook 0x43a41c). F10, Game: "Stick pedals" (gas/brake with the stick too, off). Tested by
+  (hook 0x43a41c). F10, Gameplay: "Stick pedals" (gas/brake with the stick too, off). Tested by
   script: menus to a race with A only, the options and the controls screen, gas (RT: 122 MPH
   after 9 s, none: 14; this track's start rolls downhill without input), steering, pause
 - [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0
@@ -216,7 +224,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   championship race (menu 60, set up by 0x43404a) lets Save be pressed only after every fourth
   race ([0x6681ac] = 3, 7, 11; it only counts up when the race was won), so after the others the
   button stays dark and quitting loses the progress, also in the original. Save leads to the 16
-  slots (menu 45), the name, then Data\ChShip\PODn.NS (works, the folder is made). F10 Game
+  slots (menu 45), the name, then Data\ChShip\PODn.NS (works, the folder is made). F10 Gameplay
   "Save every race" (on) makes it pressable after every race but the last; a save loads back to
   the same statistics screen and race. Scripted name input needs `char@` events (keys give no
   WM_CHAR).
@@ -298,7 +306,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   mpuMessage); the CD's audio track sounds better anyway.
 - The game reads C:\WINDOWS\UbiSoft\Ubi.ini ([POD2_0] Directory with a backslash at the end,
   Language, Configuration = the CONFIG's number in INSTDATA\UBI.INS). `write_ubi_ini` in
-  main.rs makes it below the game folder when it is missing. Paths under `install_dir` are
+  lib.rs makes it below the game folder when it is missing. Paths under `install_dir` are
   the game folder (`host_path`).
 - Watcom: a function's jump table lies in front of its code (`past_own_table`); the linker
   keeps unused library functions (found after the code before them, `gap_starts`); functions
@@ -340,8 +348,9 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   for.
 - Keys reach the game only through DirectInput's event (SetEventNotification): the message
   loop waits for it, then reads GetDeviceData (Escape, Enter in menus).
-- The sound start-up asks MCI_SYSINFO (number of CD drives). Without a cue sheet (it must be
-  in game_files or the game folder) the game shows "Problem with SoundDriver initialization".
+- The sound start-up asks MCI_SYSINFO (number of CD drives). Without the music (game_files/
+  Music, taken from a cue sheet in game_files or next to the program) the game shows "Problem
+  with SoundDriver initialization".
 - Videos (0x48f114): AVIFileOpenA, every stream by AVIFileGetStream, AVIStreamGetFrame with
   no wanted format (a packed 24-bit bottom-up DIB the game copies itself); the sound goes to
   waveOut as MS ADPCM with CALLBACK_WINDOW, the game polls WHDR_DONE. The game plays them

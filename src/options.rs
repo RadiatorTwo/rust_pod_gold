@@ -68,7 +68,7 @@ pub fn pages() -> Vec<Page> {
             ],
         },
         Page {
-            title: "Game",
+            title: "Gameplay",
             rows: vec![
                 language_row(),
                 Row::on_off(
