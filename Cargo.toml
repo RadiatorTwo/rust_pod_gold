@@ -1,7 +1,7 @@
 [package]
 name = "rust_pod_gold"
 description = "POD Gold recompiled to native code"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 license = "MIT"
 
@@ -18,7 +18,7 @@ resolver = "3"
 members = [".", "crates/recomp", "crates/win32", "crates/indeo", "crates/tools"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 license = "MIT"
 
