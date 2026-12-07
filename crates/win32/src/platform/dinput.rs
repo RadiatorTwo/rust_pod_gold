@@ -93,6 +93,36 @@ impl Pad {
     pub fn start(&self) -> bool {
         self.start
     }
+
+    /// How far the stick direction `d` (`STICK_DIRECTIONS`) is pushed, 0...1.
+    pub fn stick_direction(&self, d: u32) -> f32 {
+        let Some(&v) = self.stick.get(d as usize / 2) else {
+            return 0.0;
+        };
+        (if d % 2 == 0 { -v } else { v }).clamp(0.0, 1.0)
+    }
+}
+
+/// The sticks' directions as controls to bind, numbered from `STICK_CONTROLS` on (after our
+/// buttons and the axes of `CONTROLS`): each axis' negative side, then its positive.
+pub const STICK_CONTROLS: u32 = 20;
+pub const STICK_DIRECTIONS: [&str; 8] = [
+    "Left stick left",
+    "Left stick right",
+    "Left stick up",
+    "Left stick down",
+    "Right stick left",
+    "Right stick right",
+    "Right stick up",
+    "Right stick down",
+];
+
+/// The stick direction pushed well out on any pad (to bind it), the first one found.
+pub fn pushed_stick() -> Option<u32> {
+    let pads = PADS.lock().unwrap();
+    pads.iter().find_map(|e| {
+        (0..STICK_DIRECTIONS.len() as u32).find(|&d| e.pad.stick_direction(d) > 0.6)
+    })
 }
 
 /// A connected pad: its state, the buttons pressed since the game last read it (a short press
@@ -109,6 +139,24 @@ struct Entry {
 static PADS: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 /// Start's new state on the first pad, for the next pump (it becomes the Escape key).
 static START: Mutex<Option<bool>> = Mutex::new(None);
+/// When a pad was last used (ms since the start, 0: not yet), for `pad_used`.
+static PAD_USED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// When a pad was last used: a button, a trigger or a stick pushed well out. In ms since the
+/// start, 0 when not yet (see `window::keyboard_used`).
+pub fn pad_used() -> u32 {
+    PAD_USED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A pad in use: a button held, a trigger pulled or a stick pushed well out (a resting stick
+/// drifts a little).
+fn in_use(p: &Pad) -> bool {
+    p.buttons != 0
+        || p.start
+        || p.triggers.iter().any(|&t| t > 0.3)
+        || p.stick.iter().any(|v| v.abs() > 0.5)
+}
+
 /// The scripted pad, once <PREFIX>_INPUT has a `pad@` item.
 static SCRIPTED: Mutex<Option<Pad>> = Mutex::new(None);
 
@@ -308,6 +356,8 @@ fn update() {
         })
         .into_iter()
         .collect();
+    // a button pressed (and maybe let go) since the last update
+    let mut new_press = false;
     GILRS.with(|g| {
         let mut g = g.borrow_mut();
         let Some(g) = g.get_or_insert_with(new_gilrs) else {
@@ -323,6 +373,7 @@ fn update() {
                 ref ev => {
                     log_event(e.id.into(), ev);
                     if let Some(b) = pressed_by(e.id.into(), ev) {
+                        new_press = true;
                         pressed.push((e.id.into(), 1 << b));
                     }
                 }
@@ -359,6 +410,12 @@ fn update() {
         v[15] = p.start as u8 as f32;
         v[16..].copy_from_slice(&[p.stick[0], -p.stick[1], p.stick[2], -p.stick[3]]);
         super::record::pad(&v);
+    }
+    if new_press || now.iter().any(|e| in_use(&e.pad)) {
+        PAD_USED.store(
+            super::kernel32::ms_since_start().max(1),
+            std::sync::atomic::Ordering::Relaxed,
+        );
     }
     let was = pads.first().is_some_and(|e| e.pad.start);
     let start = now.first().is_some_and(|e| e.pad.start);
@@ -409,6 +466,9 @@ fn pad(n: u32) -> Pad {
     let Some(k) = connected(&pads, n) else {
         return Pad::default();
     };
+    if super::window::options_open() {
+        return Pad::default();
+    }
     let e = &mut pads[k];
     let mut p = e.pad;
     p.buttons |= std::mem::take(&mut e.pressed);
@@ -798,7 +858,11 @@ fn joystick_pad(n: u32) -> Option<Pad> {
     if GILRS.with(|g| g.borrow().is_some()) {
         update();
     }
-    PADS.lock().unwrap().get(n as usize).map(|e| e.pad)
+    let open = super::window::options_open();
+    PADS.lock()
+        .unwrap()
+        .get(n as usize)
+        .map(|e| if open { Pad::default() } else { e.pad })
 }
 
 /// joyGetDevCapsA(id, JOYCAPSA*, size)

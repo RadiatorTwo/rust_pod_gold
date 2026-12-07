@@ -3,6 +3,7 @@
 
 mod championship;
 mod collision;
+mod controls;
 mod frame_picture;
 mod frames;
 mod hooks;
@@ -129,8 +130,8 @@ impl Game for MyGame {
         frames::after_load();
     }
 
-    fn joystick_axes(&self, _n: u32, p: &win32::platform::dinput::Pad) -> [f32; 6] {
-        pad::joystick_axes(p)
+    fn joystick_axes(&self, n: u32, p: &win32::platform::dinput::Pad) -> [f32; 6] {
+        pad::joystick_axes(n, p)
     }
 
     fn pad_keys(&self) -> &'static [(u32, &'static str)] {
@@ -177,6 +178,15 @@ fn write_ubi_ini() {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|_| std::fs::write(&path, text));
     if let Err(e) = written {
+        eprintln!("warn: {}: {e}", path.display());
+    }
+}
+
+/// Set `key=value` in Ubi.ini (the game reads it at its start: set its running value too).
+pub fn set_ubi_value(key: &str, value: &str) {
+    let path = win32::platform::host_path(r"C:\WINDOWS\UbiSoft\Ubi.ini");
+    let old = std::fs::read_to_string(&path).unwrap_or_else(|_| "[POD2_0]\r\n".to_string());
+    if let Err(e) = std::fs::write(&path, with_value(&old, key, value)) {
         eprintln!("warn: {}: {e}", path.display());
     }
 }

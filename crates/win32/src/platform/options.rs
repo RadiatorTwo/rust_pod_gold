@@ -400,6 +400,11 @@ impl Menu {
         }
     }
 
+    /// A binding waits for a key or pad control.
+    pub fn capturing(&self) -> bool {
+        self.capture.is_some()
+    }
+
     /// A pad control pressed while open: bound when a binding waits for one, else the D-pad
     /// (`Up` `Down` `Left` `Right`), `A` (Enter), `B` (back), `X` (unbind) work the menu.
     pub fn pad(&mut self, control: u32, menu: PadMenu, out: &mut Vec<Action>) -> Result<(), ()> {

@@ -1,10 +1,13 @@
 # What is known about the game, by address of the reference version (hex): name and a short
 # description; "?" marks a guess. Only addresses, names and descriptions: nothing of the EXE.
 # 0x401000 entry_example  the program's entry
+0x415fe4 player_controls  the human car's control function (a car's +0xc, 0x422879): eax its controller (the car's record, 0x669440 + 0xb0 * player), +0x40 the joystick record it reads, +0x34 the action bits (1 gas, 16 brake, 4 left, 8 right, 32 gear up, 64 gear down) by 0x46a148/0x46a2b0, then 0x415f98; hooked (pad.rs: the pad or the keyboard)
+0x42a820 set_screen  the menus' screen eax becomes [0x4fcb44] (its record [0x4fca1c + 4 * n], +0x44 its start, buttons at +0x54 + 4 * k: +0x70 can be pressed, +0x74 0xb leads to screen +0x84); hooked (controls.rs: Options 10's button to Controls 11 does nothing)
 0x42fc90 controls_init_joysticks  reads both joysticks (0x47bb00, 0x47bce4), then sets both joysticks' kind to Pad ([0x656018], [0x65604c] = 1) and marks them present
+0x431730 assign_controllers  each player's joystick record ([0x668830], [0x66890c]) and kind from [0x500f7c..0x500f84]
 0x469838 cpu_clock_measure  rdtsc against timeGetTime over 2 x 250 ms: the CPU clock in Hz into [0x669b84]
 0x4698e4 cpu_clock_init  accepts 40..600 MHz (measures up to three times)
-0x46a080 joystick_analog_flags  at a race's start, +0x30 of both joysticks from the assignment's first two values; for a Wheel it ANDs into 0 (bug: never analog); hooked (pad.rs)
+0x46a080 joystick_analog_flags  at a race's start, +0x30 of both joysticks from the assignment's first two values; for a Wheel it ANDs into 0 (bug: never analog); pad.rs sets the flags every frame instead
 0x47bb00 joystick_detect  joyGetPosEx on joystick 0 and 1, up to 5 tries each
 0x47bfd4 joystick_read  joyGetPosEx into the player's controls; after 400 failures the joystick is dropped
 0x4a32f8 render_swap  grBufferSwap(0): no wait for the display
@@ -17,6 +20,7 @@
 0x4c0414 shutdown_empty  empty; hooked: gives the render lock back (hooks.rs)
 0x4c52df sound_write  takes the render lock [0x69b4e4] around waveOutWrite
 0x500f80 player1_device_number  Ubi.ini Player1DeviceNumber (1 the first joystick, 2 the second); [0x500f84] player 2's, [0x500f7c]/[0x500f7d] the kinds
+0x6567a0 keyboard_keys  player 1's keys, DirectInput codes: +0 accelerate, +1 brake, +2 left, +3 right, +7 gear up, +8 gear down (Ubi.ini KeyboardAccelerate..., read at 0x46d0b4)
 0x69b4e4 render_lock  semaphore (CreateSemaphoreA at 0x4a8880), taken by the game thread, the sound thread and the shutdown
 0x48ece8 indeo_installed  SYSTEM.INI [Drivers32] VIDC.IV41 = ir41_32.dll and FindFirstFileA of it in the system folder; without: NoIndeo.BBM for 10 s, no videos
 0x48f114 video_play  plays a video (name in eax); mode byte [0x5b0ae9]: 1 = through DrawDibDraw to the window, 0 = frames copied by the game (0x48fbd8)
@@ -30,10 +34,13 @@
 0x49cc5f startup_videos  logo.AVI (DrawDib mode first, then copied), intro (Ubi.ini PlayIntroAtStart)
 0x415ad0 steer_joystick  analog steering from the joystick's X less its centre (curve x*|x|/range + |x|) into the car's steering
 0x415f98 steer_player  per car and race frame: steering by the player's controller ([0x656018 + player*0x34]); hooked (pad.rs: a race runs)
-0x418098 pedals_joystick  (inside 0x418040..) gas from the joystick's Y above its centre, brake below, analog
+0x418098 pedals_joystick  (inside 0x418068) gas from the joystick's Y above its centre, brake below, analog
+0x418068 car_gas  eax the car, edx its joystick record, bl the action bits: analog from the axis (+0x30 & 0xc), else held (1) +0x440 rises by +0x518 per second to below +0x514, released falls; hooked (pad.rs)
+0x418a24 car_brakes  eax the car, ebx its joystick record, ecx the action bits: held (16) analog from the axis (+0x30 & 3) or +0x52c (time held) * +0x544 to below +0x548; hooked (pad.rs)
+0x415cac steer_keys  steering by the bits 4/8: +0x58 ramps (+0x488, +0x4ec), limited by +0x484 (and by the speed), back to the centre by +0x48c
 0x655edc joystick_input  per player 0x88: X, Y (0..255), then the buttons (dwords)
 0x655fec joystick_calibration  per player 0x34: ranges, centre (+0x10 X, +0x14 Y), quarter thresholds, kind (+0x2c: 0 none, 1 Pad, 2 Wheel, 3 Joystick, from Ubi.ini Player1Device), present (+0x2d), buttons (+0x2f), analog flags (+0x30: 1/2 steering, 4/8 gas and brake from the axes)
-0x43a41c controls_joystick_name  controls screen: the text of row eax for joystick control edx (2 Up, 3 Down from the dictionary KIBOARD, 4.. "Button n"); hooked (pad.rs: the pad's names)
+0x43a41c controls_joystick_name  controls screen: the text of row eax for joystick control edx (2 Up, 3 Down from the dictionary KIBOARD, 4.. "Button n")
 0x471fc0 hud_widgets  per view: the HUD's widget slots (count [0x5a9a28], kind [0x5a9888 + 4 * slot], x [0x5a9908 + ..], y [0x5a9988 + ..]); each drawn by its kind's function (eax slot, edx view, ebx x, ecx y), then 0x488aa8
 0x5a5ed8 hud_widget_kinds  17 entries of 16 bytes: +0 init, +4, +8, +0xc draw (filled by 0x4723ff..); draws: 0x47925c panel frame or label, 0x473e68 gear, 0x479090 bars (fill with the speed), 0x47b5f4 speed, 0x47ab14 map, 0x4799a0 damage, 0x4782f4 standings, 0x47a578 place (8/8), 0x47a238 lap (Runde 1/3); hooked (hud.rs: the corners, parts hidden)
 0x475168 hud_texts  the HUD's own texts per view: the race clock (bottom middle), the lap times (right, from y 160), messages (0x414464, timed); not a widget; hooked (hud.rs)

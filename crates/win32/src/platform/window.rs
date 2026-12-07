@@ -6,7 +6,7 @@ use super::gl::Gl;
 use super::log;
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::thread::ThreadId;
 use std::time::Duration;
@@ -81,6 +81,32 @@ thread_local! {
 /// The thread that owns the window (the game's main thread), and a frame another thread
 /// presented, shown at the main thread's next pump.
 static MAIN: OnceLock<ThreadId> = OnceLock::new();
+/// The settings menu is open (`options_open`).
+static OPTIONS_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// The settings menu (F10) is open: the pads are its own (the game's threads that still read
+/// them see them released: the button pressed to bind was the game's too).
+pub fn options_open() -> bool {
+    OPTIONS_OPEN.load(Ordering::Relaxed)
+}
+
+/// When the keyboard was last used (ms since the start, 0: not yet), for `keyboard_used`.
+static KEYBOARD_USED: AtomicU32 = AtomicU32::new(0);
+
+/// When the keyboard was last used: a key pressed on it or by the script, not Escape or a
+/// function key (both work with a pad in hand too) and not a key a pad's button stands for.
+/// In ms since the start, 0 when not yet (a game can tell from it and `dinput::pad_used`
+/// which of the two a player uses).
+pub fn keyboard_used() -> u32 {
+    KEYBOARD_USED.load(Ordering::Relaxed)
+}
+
+fn note_key(vk: u8) {
+    const VK_ESCAPE: u8 = 0x1b;
+    if vk != VK_ESCAPE && !(0x70..=0x87).contains(&vk) {
+        KEYBOARD_USED.store(super::kernel32::ms_since_start().max(1), Ordering::Relaxed);
+    }
+}
 static PENDING: Mutex<Option<(Vec<u32>, u32, u32)>> = Mutex::new(None);
 
 /// A video frame to show (0RGB pixels, w x h) or None, shown at the main thread's next pump.
@@ -191,6 +217,7 @@ pub fn pump(wait: Duration) {
             let clock = super::kernel32::guest_us();
             super::dinput::poll();
             let mut held = super::dinput::menu_state().0;
+            OPTIONS_OPEN.store(true, Ordering::Relaxed);
             while h.app.options.is_some() {
                 h.app.catch_cursor();
                 let _ = h
@@ -200,6 +227,7 @@ pub fn pump(wait: Duration) {
                 h.app.options_input();
                 held = h.app.options_pad(held);
             }
+            OPTIONS_OPEN.store(false, Ordering::Relaxed);
             // the pad's presses were the menu's
             super::dinput::forget_presses();
             super::kernel32::set_guest_us(clock);
@@ -309,6 +337,12 @@ fn scripted(input: &mut VecDeque<Input>) {
             Input::Poke(a, v) => super::mem().wr32(a, v),
             Input::Cheat(k) => super::cheats::request(k),
             Input::Pad(k, v) => super::dinput::script(k, v),
+            i @ Input::Key { vk, down, .. } => {
+                if down {
+                    note_key(vk);
+                }
+                input.push_back(i);
+            }
             Input::Move(x, y) => {
                 // DirectInput's mouse moves by as much
                 static LAST: Mutex<Option<(i32, i32)>> = Mutex::new(None);
@@ -1212,6 +1246,15 @@ impl App {
         };
         let mut actions = Vec::new();
         let mut open = !start;
+        // a binding waiting takes a stick pushed out too
+        let mut bound = false;
+        if open && m.capturing() {
+            if let Some(d) = super::dinput::pushed_stick() {
+                let control = super::dinput::STICK_CONTROLS + d;
+                open = m.pad(control, PadMenu::None, &mut actions).is_ok();
+                bound = true;
+            }
+        }
         for b in (0..15).filter(|&b| (now & !held) >> b & 1 != 0) {
             // our button numbers (`dinput::CONTROLS`)
             let what = match b {
@@ -1236,7 +1279,7 @@ impl App {
         for a in actions {
             self.options_action(a);
         }
-        if now != held || !open {
+        if now != held || !open || bound {
             match &self.options {
                 Some(m) => {
                     let px = m.render(crate::game::game().options_key());
@@ -1575,6 +1618,9 @@ impl ApplicationHandler for App {
                         return;
                     }
                     if let Some((vk, scan)) = vk_of(code) {
+                        if down && !event.repeat {
+                            note_key(vk);
+                        }
                         self.push(Input::Key {
                             vk,
                             scan,

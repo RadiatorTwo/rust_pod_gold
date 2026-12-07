@@ -1,82 +1,123 @@
-//! The gamepad. POD reads joysticks through winmm (joyGetPosEx, the framework's pads): as
-//! "Wheel" (the game's options, Ubi.ini Player1Device) it steers with X and takes gas and brake
-//! from Y, both analog (0x415ad0, 0x418098). The left stick steers; the triggers are the pedals
-//! (RT gas, LT brake) on Y, the stick's Y too when the setting `StickPedals` is on (F10). The
-//! buttons are the game's own assignment (Ubi.ini Player1Wheel, its control options), shown
-//! with the pad's names (`control_name`).
+//! The gamepad. POD reads joysticks through winmm (joyGetPosEx, the framework's pads), but a
+//! pad drives as the keyboard does, through the action bits (accelerate 1, brake 16, left 4,
+//! right 8, gears 32 and 64) from the controls of our menu (controls.rs: the left stick, RT and
+//! LT by default). With keys the game ramps steering, gas and brake up while they are held
+//! (and limits the steering by the speed); the analog kinds (a "Wheel": 0x415ad0, 0x418098,
+//! 0x418a24's other half) set them at once, from the axis, which with a thumb on a stick or a
+//! trigger is far too abrupt. So a pad keeps the keys' ramps and how far it is pressed only
+//! limits how far they go: the car's full lock (+0x484), full gas (+0x514) and full brake
+//! (+0x548) are scaled for the calls of a pad player's car (`limited`).
+//!
+//! Nothing has to be set for it (`player_controls`): on one screen the player drives with what
+//! was used last, the pad or the keyboard. In a split screen race with two pads each player
+//! has one, with one pad player 1 has the keyboard and player 2 the pad.
 //!
 //! In the menus (they work with the keyboard) the D-pad or the left stick are the arrow keys,
-//! A is Enter, B Escape and Start Enter; in a race Start pauses (Escape). Outside a race the
-//! axes are at rest: the game's lists move with the joystick's Y (the triggers moved the
-//! selection); the buttons stay, so they can be assigned.
+//! A is Enter, B Escape and Start Enter; in a race Start pauses (Escape). The joystick's axes
+//! are always at rest: the game's lists move with its Y (the triggers moved the selection).
 
+use crate::controls::{ACCELERATE, ACTIONS, ALL_BITS, BRAKE, LEFT_ACTION, RIGHT_ACTION, dead_zone};
 use recomp::rt::{Cpu, call_original};
 use recomp::ver::Us;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use win32::PadStart;
-use win32::platform::dinput::Pad;
+use win32::platform::dinput::{self, Pad};
+use win32::platform::mem;
 use win32::platform::setting::Setting;
 
-/// The stick inside this is the centre (a resting stick is rarely exactly 0).
-const DEAD_ZONE: f32 = 0.08;
-
-fn dead_zone(v: f32) -> f32 {
-    if v.abs() <= DEAD_ZONE {
-        0.0
-    } else {
-        v.signum() * (v.abs() - DEAD_ZONE) / (1.0 - DEAD_ZONE)
-    }
-}
-
-/// Gas and brake also with the left stick's Y (F10, Gameplay), off by default.
+/// Gas and brake also with the left stick's Y (F10, Controls), off by default.
 pub static STICK_PEDALS: Setting = Setting::new("StickPedals", "STICK_PEDALS", false);
 
-/// joyGetPosEx's axes: in a race X the left stick, Y gas (RT, up) and brake (LT, down), with
-/// the stick's Y if chosen; outside a race at rest.
-pub fn joystick_axes(p: &Pad) -> [f32; 6] {
-    if !racing() {
-        return [0.0; 6];
-    }
-    let mut y = p.triggers[1] - p.triggers[0];
-    if STICK_PEDALS.get() {
-        y += dead_zone(p.stick[1]);
-    }
-    [dead_zone(p.stick[0]), y.clamp(-1.0, 1.0), 0.0, 0.0, 0.0, 0.0]
+/// The stick's curve: steering = how far it is pushed to this power (half pushed: a third),
+/// finer near the centre.
+const STEERING_CURVE: f32 = 1.5;
+
+/// What a pad player's car gets in a race frame: the action bits and how far (0...1) the
+/// steering (negative: left), gas and brake go.
+#[derive(Clone, Copy)]
+struct Drive {
+    car: u32,
+    bits: u32,
+    steer: f32,
+    gas: f32,
+    brake: f32,
 }
 
-/// The controls screen's name for a joystick control (0x43a41c: row, control): 2 and 3 are
-/// Y up and down (the game shows the keyboard's "Up" and "Down"), 4... the buttons ("Button
-/// n"). Here the pad's names; the framework's winmm buttons are A B X Y LB RB Back Start L3 R3.
-pub const CONTROL_NAME: Us = Us(0x43a41c);
-/// the controls screen's rows: [[0x4fca1c + screen * 4] + 0x54 + row * 4] + 0x10 is the text
-const SCREENS: Us = Us(0x4fca1c);
-const SCREEN: Us = Us(0x4fcb44);
-
-pub fn control_name(c: &mut Cpu) {
-    let (row, control) = (c.r[0], c.r[2]);
-    call_original(c, CONTROL_NAME.at());
-    const BUTTONS: [&str; 10] = ["A", "B", "X", "Y", "LB", "RB", "Back", "Start", "L3", "R3"];
-    let stick = STICK_PEDALS.get();
-    let name = match control {
-        2 if stick => "RT/Up",
-        2 => "RT",
-        3 if stick => "LT/Down",
-        3 => "LT",
-        n @ 4.. => match BUTTONS.get(n as usize - 4) {
-            Some(b) => b,
-            None => return,
-        },
-        _ => return,
-    };
-    let m = win32::platform::mem();
-    let screen = m.rd32(SCREENS.at() + 4 * m.rd32(SCREEN.at()));
-    let text = m.rd32(screen + 0x54 + 4 * row) + 0x10;
-    win32::platform::put_cstr(text, name, 12);
+impl Drive {
+    fn of(car: u32, p: &Pad) -> Drive {
+        let x = (ACTIONS[RIGHT_ACTION].on_pad(p) - ACTIONS[LEFT_ACTION].on_pad(p)).clamp(-1.0, 1.0);
+        let steer = x.signum() * x.abs().powf(STEERING_CURVE);
+        let mut gas = ACTIONS[ACCELERATE].on_pad(p);
+        let mut brake = ACTIONS[BRAKE].on_pad(p);
+        if STICK_PEDALS.get() {
+            gas = gas.max(dead_zone(p.stick_direction(2)));
+            brake = brake.max(dead_zone(p.stick_direction(3)));
+        }
+        // (a trigger at rest is rarely exactly 0)
+        let (gas, brake) = (pedal(gas), pedal(brake));
+        let on = [
+            (ACCELERATE, gas > 0.0),
+            (BRAKE, brake > 0.0),
+            (LEFT_ACTION, steer < 0.0),
+            (RIGHT_ACTION, steer > 0.0),
+        ];
+        let mut bits = crate::controls::pad_gear_bits(p);
+        for (k, held) in on {
+            if held {
+                bits |= ACTIONS[k].bit;
+            }
+        }
+        Drive {
+            car,
+            bits,
+            steer: steer.abs(),
+            gas,
+            brake,
+        }
+    }
 }
 
-/// The steering of a player's car (0x415f98: by its controller, keyboard or joystick), called
-/// every frame of a race, not in the menus or the pause menu.
+fn pedal(v: f32) -> f32 {
+    if v < 0.03 { 0.0 } else { v }
+}
+
+/// The pad players' (player 1, 2) drives, None: on the keyboard.
+static DRIVES: Mutex<[Option<Drive>; 2]> = Mutex::new([None; 2]);
+
+fn drive_of(car: u32) -> Option<Drive> {
+    DRIVES
+        .lock()
+        .unwrap()
+        .iter()
+        .flatten()
+        .find(|d| d.car == car)
+        .copied()
+}
+
+/// Run the game's function `f` for a car with its limit at `field` scaled by `part` (0...1;
+/// at 0 the action is not held and the limit not needed).
+fn limited(c: &mut Cpu, f: Us, field: u32, part: f32) {
+    let m = mem();
+    let full = m.rd32(field) as i32;
+    let scaled = part > 0.0 && part < 1.0;
+    if scaled {
+        m.wr32(field, ((full as f32 * part) as i32).max(1) as u32);
+    }
+    call_original(c, f.at());
+    if scaled {
+        m.wr32(field, full as u32);
+    }
+}
+
+/// joyGetPosEx's axes: always at rest (a pad drives through the action bits).
+pub fn joystick_axes(_n: u32, _p: &Pad) -> [f32; 6] {
+    [0.0; 6]
+}
+
+/// The steering of a player's car (0x415f98: eax the car, ebx the joystick record, edx the
+/// action bits, ecx the controller; for the keyboard 0x415cac), called every frame of a race,
+/// not in the menus or the pause menu.
 pub const STEERING: Us = Us(0x415f98);
 
 /// When the steering last ran.
@@ -84,49 +125,90 @@ static LAST_RACE_FRAME: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn steering(c: &mut Cpu) {
     *LAST_RACE_FRAME.lock().unwrap() = Some(Instant::now());
-    call_original(c, STEERING.at());
+    let Some(d) = drive_of(c.r[0]) else {
+        return call_original(c, STEERING.at());
+    };
+    // the pad's action bits from our controls, not from the game's table for its buttons
+    let bits = c.r[2] & !ALL_BITS | d.bits;
+    c.r[2] = bits;
+    mem().wr32(c.r[1] + 0x34, bits);
+    limited(c, STEERING, d.car + 0x484, d.steer);
 }
 
-/// The analog flags of both joysticks (0x46a080, at a race's start): per joystick (0x34 bytes
-/// from 0x655fec; +0x2c its kind: 1 Pad, 2 Wheel, 3 Joystick) the byte +0x30 says which
-/// controls come from its axes: 1 and 2 steering, 4 and 8 gas and brake (0x418a53, 0x418084).
-/// They follow the first two values of the player's assignment (Ubi.ini Player1Wheel, ...):
-/// the first 16 gives 1, else the second 16 gives 2; the first 1 gives 4, else the second 1
-/// gives 8. For a Joystick the game adds these bits, for a Wheel it ANDs them into the byte it
-/// has just set to 0: a Wheel never had analog steering, gas or brake (issue #6; the
-/// controls screen set the byte by itself until the next race).
-pub const ANALOG_FLAGS: Us = Us(0x46a080);
-/// Player 1's joystick (Ubi.ini Player1DeviceNumber: 1 the first, 2 the second)
-const PLAYER1_JOYSTICK: Us = Us(0x500f80);
-/// the Wheel assignments: player 1's, the other player's (their values from +8)
-const WHEEL_P1: Us = Us(0x5010a8);
-const WHEEL_OTHER: Us = Us(0x501258);
+/// A car's gas (0x418068: eax the car, edx its joystick record, bl the action bits), every
+/// frame of a race for every car: held, it rises by +0x518 per second up to below +0x514.
+pub const GAS: Us = Us(0x418068);
 
-pub fn analog_flags(c: &mut Cpu) {
-    let joysticks = c.r[0];
-    call_original(c, ANALOG_FLAGS.at());
-    let m = win32::platform::mem();
-    let player1 = m.rd32(PLAYER1_JOYSTICK.at()).wrapping_sub(1);
-    for k in 0..2 {
-        let j = joysticks + 0x34 * k;
-        if m.rd8(j + 0x2c) != 2 {
-            continue;
-        }
-        let table = if k == player1 { WHEEL_P1 } else { WHEEL_OTHER }.at();
-        let (first, second) = (m.rd32(table + 8), m.rd32(table + 0xc));
-        let mut flags = 0;
-        if first == 16 {
-            flags |= 1;
-        } else if second == 16 {
-            flags |= 2;
-        }
-        if first == 1 {
-            flags |= 4;
-        } else if second == 1 {
-            flags |= 8;
-        }
-        m.wr8(j + 0x30, flags);
+pub fn gas(c: &mut Cpu) {
+    match drive_of(c.r[0]) {
+        Some(d) => limited(c, GAS, d.car + 0x514, d.gas),
+        None => call_original(c, GAS.at()),
     }
+}
+
+/// A car's brakes (0x418a24: eax the car, ebx its joystick record, ecx the action bits):
+/// held, the force rises with the time held (+0x52c * +0x544) up to below +0x548.
+pub const BRAKES: Us = Us(0x418a24);
+
+pub fn brakes(c: &mut Cpu) {
+    match drive_of(c.r[0]) {
+        Some(d) => limited(c, BRAKES, d.car + 0x548, d.brake),
+        None => call_original(c, BRAKES.at()),
+    }
+}
+
+/// The joysticks' records: 0x34 bytes each from 0x655fec, joystick n's state read into the
+/// one n (0x47bfd4). +0x2c the kind (0 Keyboard, 1 Pad, 2 Wheel, 3 Joystick), +0x2d present,
+/// +0x30 which pedals come from the axes (0x418084, 0x418a53). The game sets these at a race's
+/// start from the assignment (0x46a080); here they are set every frame: the keyboard's.
+const JOYSTICKS: Us = Us(0x655fec);
+const KEYBOARD: u8 = 0;
+/// The cars' records (0xb0 each): the players' cars first.
+const CARS: Us = Us(0x669440);
+
+/// A player's controls in a race frame (0x415fe4, the human car's control function; eax its
+/// controller, the player's car record: +0 the car, +0x40 the joystick record it reads).
+pub const PLAYER_CONTROLS: Us = Us(0x415fe4);
+
+pub fn player_controls(c: &mut Cpu) {
+    let m = mem();
+    let controller = c.r[0];
+    let player = controller.wrapping_sub(CARS.at()) / 0xb0;
+    let pads = (0..2).filter(|&n| dinput::player_pad(n).is_some()).count() as u32;
+    let split = crate::frames::views() == 2;
+    // the pad the player drives with, None: the keyboard
+    let pad = match (split, player, pads) {
+        (false, _, _) => pad_in_hand().then_some(0),
+        (true, 0, 2) => Some(0),
+        (true, 1, 2) => Some(1),
+        (true, 1, 1) => Some(0),
+        _ => None,
+    };
+    // a pad player's joystick record is its pad's, a keyboard player's in split screen the
+    // other one
+    let n = match pad {
+        Some(n) => n,
+        None if split => 1 - player.min(1),
+        None => m.rd32(controller + 0x40),
+    };
+    let j = JOYSTICKS.at() + 0x34 * n;
+    m.wr32(controller + 0x40, n);
+    m.wr8(j + 0x2c, KEYBOARD);
+    m.wr8(j + 0x30, 0);
+    let drive = pad
+        .and_then(dinput::player_pad)
+        .map(|p| Drive::of(m.rd32(controller), &p));
+    if let Some(slot) = DRIVES.lock().unwrap().get_mut(player as usize) {
+        *slot = drive;
+    }
+    call_original(c, PLAYER_CONTROLS.at());
+}
+
+/// The pad was used after the keyboard (and is still there).
+fn pad_in_hand() -> bool {
+    use win32::platform::window;
+    let pad = dinput::pad_used();
+    pad != 0 && pad >= window::keyboard_used() && dinput::player_pad(0).is_some()
 }
 
 /// A race runs (not paused): the steering ran in the last quarter second.

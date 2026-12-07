@@ -151,6 +151,15 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   (hook 0x43a41c). F10, Gameplay: "Stick pedals" (gas/brake with the stick too, off). Tested by
   script: menus to a race with A only, the options and the controls screen, gas (RT: 122 MPH
   after 9 s, none: 14; this track's start rolls downhill without input), steering, pause
+- [x] pad steering and pedals (src/controls.rs, src/pad.rs): F10 Controls binds a stick's
+  direction too (pushed out while a binding waits, `dinput::STICK_CONTROLS` on), steering is
+  right less left (default the left stick). The analog kinds (Wheel: 0x415ad0, 0x418098,
+  0x418a24) set steering, gas and brake at once from the axis: far too abrupt with a stick or
+  trigger. A pad drives as the keyboard (its ramps: steering 0x415cac, gas +0x440 by +0x518 per
+  second, brake by the time held) and how far it is pressed scales the limit for the call
+  (full lock +0x484, full gas +0x514, full brake +0x548; hooks 0x415f98, 0x418068, 0x418a24).
+  The stick's curve: power 1.5 (no setting, the user wants none). Tested by script: half
+  trigger rises to half gas in 1.5 s, half stick steers to 31%
 - [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0
 - [x] the yellow stripes on the ground ended in the distance on flat parts (Beltane after the
   start) and came back where the track rises: they are in the ground's texture, its outer 8

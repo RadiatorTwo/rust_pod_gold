@@ -1,7 +1,8 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
 //! resolution, vsync, frame rate limit, pictures, widescreen), the HUD (hud.rs: its parts
 //! in the corners, each shown or hidden), the game's language, and Advanced (field of view,
-//! sub-pixel geometry, upright verticals, draw distance, shadows, quick sound, car detail, collision boxes). Saved in the
+//! sub-pixel geometry, upright verticals, draw distance, shadows, quick sound, car detail, collision boxes),
+//! the controls (controls.rs) and Gameplay. Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -67,16 +68,11 @@ pub fn pages() -> Vec<Page> {
                 ),
             ],
         },
+        crate::controls::page(),
         Page {
             title: "Gameplay",
             rows: vec![
                 language_row(),
-                Row::on_off(
-                    "Stick pedals",
-                    "Gas and brake with the left stick too (up, down); else only RT and LT",
-                    || crate::pad::STICK_PEDALS.get(),
-                    |on| crate::pad::STICK_PEDALS.set(on),
-                ),
                 Row::on_off(
                     "Save every race",
                     "A championship can be saved after every race; off: the original's every fourth",
