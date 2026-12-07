@@ -147,7 +147,7 @@ pub fn fullscreen() -> Row {
 pub fn window_size() -> Row {
     Row {
         name: "Resolution",
-        note: "The window's size and what is drawn at; Auto: the window's",
+        note: "The window's size and what is drawn at. Auto: the window's",
         kind: Kind::WindowSize,
         run_only: false,
     }

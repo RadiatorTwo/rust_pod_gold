@@ -326,7 +326,7 @@ pub fn page() -> Page {
     ));
     rows.push(Row::choice(
         "Pad: dead zone",
-        "Stick travel ignored around the middle; 0 for hall-effect sticks",
+        "Stick travel ignored around the middle. 0 for hall-effect sticks",
         || {
             let cur = DEAD_ZONES.iter().position(|&v| v == dead_zone_percent());
             (
