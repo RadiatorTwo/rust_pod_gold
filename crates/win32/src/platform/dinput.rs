@@ -14,7 +14,8 @@
 //! items in `<PREFIX>_INPUT` drive a scripted pad (pad 0, before the real ones).
 
 use super::{Import, alloc, arg, free, guest_call, log, mem, put_cstr};
-use gilrs::{Axis, Button, Gilrs};
+use gilrs::ev::filter::{Filter, Jitter, axis_dpad_to_button};
+use gilrs::{Axis, Button, Gilrs, GilrsBuilder};
 use recomp::rt::Cpu;
 use std::cell::RefCell;
 use std::sync::Mutex;
@@ -315,8 +316,14 @@ fn log_event(id: usize, e: &gilrs::EventType) {
     }
 }
 
+/// gilrs without its dead zone filter (10% on Windows, the driver's on Linux): the stick's raw
+/// values, each game's own dead zone on them (a dead zone on a dead zone was too much for
+/// hall-effect sticks). The other default filters run in `update`.
 fn new_gilrs() -> Option<&'static mut Gilrs> {
-    let g = Gilrs::new()
+    let g = GilrsBuilder::new()
+        .with_default_filters(false)
+        .set_update_state(false)
+        .build()
         .map_err(|e| log!("warn: no gamepads: {e}"))
         .ok()?;
     Some(Box::leak(Box::new(g)))
@@ -364,7 +371,16 @@ fn update() {
             return;
         };
         let mut pressed: Vec<(usize, u32)> = Vec::new();
+        let jitter = Jitter::new();
         while let Some(e) = g.next_event() {
+            let Some(e) = Some(e)
+                .filter_ev(&axis_dpad_to_button, g)
+                .filter_ev(&jitter, g)
+                .filter(|e| !e.is_dropped())
+            else {
+                continue;
+            };
+            g.update(&e);
             match e.event {
                 gilrs::EventType::Connected => pad_log!("connected: {}", g.gamepad(e.id).name()),
                 gilrs::EventType::Disconnected => {
