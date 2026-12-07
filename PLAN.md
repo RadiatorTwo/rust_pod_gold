@@ -160,7 +160,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   (full lock +0x484, full gas +0x514, full brake +0x548; hooks 0x415f98, 0x418068, 0x418a24).
   The stick's curve: power 1.5 (no setting, the user wants none). Tested by script: half
   trigger rises to half gas in 1.5 s, half stick steers to 31%
-- [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0
+- [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0
 - [x] the yellow stripes on the ground ended in the distance on flat parts (Beltane after the
   start) and came back where the track rises: they are in the ground's texture, its outer 8
   texels on both sides. The mip filter (glide.rs `sample_mip`) kept its place away from the
