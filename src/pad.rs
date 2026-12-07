@@ -16,14 +16,17 @@
 //! A is Enter, B Escape and Start Enter; in a race Start pauses (Escape). The joystick's axes
 //! are always at rest: the game's lists move with its Y (the triggers moved the selection).
 
-use crate::controls::{ACCELERATE, ACTIONS, ALL_BITS, BRAKE, LEFT_ACTION, RIGHT_ACTION, dead_zone};
+use crate::controls::{
+    ACCELERATE, ACTIONS, ALL_BITS, BRAKE, LEFT_ACTION, RESET, RIGHT_ACTION, dead_zone,
+};
 use recomp::rt::{Cpu, call_original};
 use recomp::ver::Us;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use win32::PadStart;
 use win32::platform::dinput::{self, Pad};
-use win32::platform::mem;
+use win32::platform::{guest_call, mem};
 use win32::platform::setting::Setting;
 
 /// Gas and brake also with the left stick's Y (F10, Controls), off by default.
@@ -201,7 +204,38 @@ pub fn player_controls(c: &mut Cpu) {
     if let Some(slot) = DRIVES.lock().unwrap().get_mut(player as usize) {
         *slot = drive;
     }
+    let reset = match pad {
+        Some(n) => dinput::player_pad(n).is_some_and(|p| RESET.on_pad(&p)),
+        None => RESET.on_keyboard(),
+    };
+    if let Some(held) = RESET_HELD.get(player as usize) {
+        // once per press
+        if reset && !held.swap(true, Ordering::Relaxed) {
+            reset_car(c, m.rd32(controller));
+        } else if !reset {
+            held.store(false, Ordering::Relaxed);
+        }
+    }
     call_original(c, PLAYER_CONTROLS.at());
+}
+
+/// The reset's control held in the last frame, per player.
+static RESET_HELD: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+
+/// The game puts a car back on the track: the middle of the track's polygon it was last on
+/// (+0x30 the sector, +0x34 the polygon), the camera too for the player looked at. It does so
+/// when a car falls 10 below its sector (0x4179e0) or lies on its roof for a while (0x415a1c).
+const CAR_RESET: Us = Us(0x415770);
+
+/// Put a player's car (its record, 0x6656a0 + 0x558 * player) back on the track (issue #7).
+fn reset_car(c: &mut Cpu, car: u32) {
+    if mem().rd32(car + 0x30) == 0 {
+        return;
+    }
+    let saved = c.r;
+    c.r[0] = car;
+    guest_call(c, CAR_RESET.at(), &[]);
+    c.r = saved;
 }
 
 /// The pad was used after the keyboard (and is still there).

@@ -9,6 +9,9 @@
 //! running game and into Ubi.ini. The pad's are ours (registry, `PadAccelerate`...): any pad
 //! button or a stick's direction, the triggers and sticks analog (steering by default the left
 //! stick).
+//!
+//! One action is ours: the car put back on the track (issue #7), as the game does after a
+//! fall or when the car lies on its roof (`RESET`).
 
 use crate::options::{dword, set_dword};
 use recomp::rt::{Cpu, call_original};
@@ -192,6 +195,52 @@ fn pad_name(c: u32) -> String {
     }
 }
 
+/// Our action: the car put back on the track, by a key and a pad control of its own
+/// (registry `KeyboardReset`, `PadReset`).
+pub struct Reset {
+    key: AtomicU32,
+    pad: AtomicU32,
+}
+
+pub static RESET: Reset = Reset {
+    key: AtomicU32::new(u32::MAX),
+    pad: AtomicU32::new(u32::MAX),
+};
+
+/// DIK_BACK, our pad's Y
+const RESET_KEY: u32 = 0x0e;
+const RESET_PAD: u32 = 5;
+
+impl Reset {
+    fn key(&self) -> u8 {
+        dword(&self.key, "KeyboardReset", |k| k < 256, RESET_KEY) as u8
+    }
+
+    fn pad_control(&self) -> u32 {
+        dword(
+            &self.pad,
+            "PadReset",
+            |c| c < STICK_CONTROLS + STICK_DIRECTIONS.len() as u32,
+            RESET_PAD,
+        )
+    }
+
+    /// Its key is held.
+    pub fn on_keyboard(&self) -> bool {
+        dinput::key_held(self.key())
+    }
+
+    /// Its control is pressed on pad `p`.
+    pub fn on_pad(&self, p: &Pad) -> bool {
+        match self.pad_control() {
+            RT => p.triggers[0] > 0.5,
+            LT => p.triggers[1] > 0.5,
+            c if c >= STICK_CONTROLS => dead_zone(p.stick_direction(c - STICK_CONTROLS)) > 0.5,
+            c => p.buttons() >> c & 1 != 0,
+        }
+    }
+}
+
 /// The page Controls: the keyboard's keys, the pad's controls.
 pub fn page() -> Page {
     let mut rows = Vec::new();
@@ -227,6 +276,35 @@ pub fn page() -> Page {
             .run_only(),
         );
     }
+    let r = &RESET;
+    rows.push(
+        Row::bind(
+            "Keyboard: reset car",
+            "Puts the car back on the track (Enter, then the key; Delete: the default)",
+            move || dinput::dik_name(r.key()),
+            move |b| {
+                if let Bound::Key(k) = b {
+                    set_dword(&r.key, "KeyboardReset", k as u32)
+                }
+            },
+            move || set_dword(&r.key, "KeyboardReset", RESET_KEY),
+        )
+        .run_only(),
+    );
+    rows.push(
+        Row::bind(
+            "Pad: reset car",
+            "Puts the car back on the track (Enter, then a button or a stick's direction; Delete: the default)",
+            move || pad_name(r.pad_control()),
+            move |b| {
+                if let Bound::Pad(c) = b {
+                    set_dword(&r.pad, "PadReset", c)
+                }
+            },
+            move || set_dword(&r.pad, "PadReset", RESET_PAD),
+        )
+        .run_only(),
+    );
     rows.push(Row::on_off(
         "Pad: stick pedals",
         "Gas and brake with the left stick too (up, down)",

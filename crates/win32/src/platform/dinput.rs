@@ -1111,6 +1111,11 @@ pub fn key(dik: u8, down: bool) {
     }
 }
 
+/// Whether a key (DirectInput code) is held.
+pub fn key_held(dik: u8) -> bool {
+    KM.lock().unwrap().keys[dik as usize] != 0
+}
+
 /// Let every key go (the window lost the focus).
 pub fn release_keys() {
     let mut s = KM.lock().unwrap();

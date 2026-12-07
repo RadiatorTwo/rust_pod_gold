@@ -54,9 +54,9 @@ distribution has them. Linux has not been tested much yet.
 
 ### Gamepad
 
-Connect it before starting, then choose the steering wheel in Options, Controls. The left
-stick steers, RT is gas, LT brake (both analog; F10, Gameplay, "Stick pedals" adds the stick's up
-and down). The menus work with the D-pad, A and B.
+Just connect it. The game drives with the pad or the keyboard, whichever you used last. The left
+stick steers, RT is gas, LT brake, A and B change gear, Y puts the car back on the track. All of
+this can be changed in F10, Controls. The menus work with the D-pad, A and B.
 
 ## What is new compared to the original
 
@@ -72,6 +72,8 @@ and down). The menus work with the D-pad, A and B.
 - Upright verticals: less of the camera's downward tilt, walls more upright
 - Cars collide where their bodies touch (the original bounced them off with a wide gap)
 - Gamepads (XInput layout, see above)
+- A key to put the car back on the track (Backspace, on the pad Y), as the game does after a
+  fall
 - The game's language chosen in the settings (English, French, German, Italian, Spanish)
 - A championship can be saved after every race (the original: only after every fourth)
 
@@ -89,7 +91,9 @@ switch the page, F10 or Esc closes it. Everything applies at once.
   damage
 - **Advanced:** field of view, sub-pixel geometry, upright verticals, draw distance, shadows,
   quick sound, car detail, collision boxes
-- **Gameplay:** language, stick pedals, save every race
+- **Controls:** the keys and pad controls for driving and for putting the car back on the
+  track, stick pedals
+- **Gameplay:** language, save every race
 
 ## Building
 

@@ -112,3 +112,6 @@
 0x434a58 championship_save_slot  menu 45 (16 slots) callback: name input (0x42ec40), then 0x46623c writes Data\ChShip\PODn.NS
 0x468358 cheat_enable_save  a typed cheat word (0x467990 compares) makes menu 60's Save pressable
 0x6681ac championship_race  index of the race to win next (stays when the race was not won); [0x6681a8] the number of races (16)
+0x415770 car_reset  eax a player record (0x6656a0 + 0x558 * i): the car put on the middle of the track's polygon it was last on (+0x30 the sector, +0x34 the polygon, +0x3b quad or not), by 0x41c874; the camera too for the player looked at (0x49f248); called by pad.rs for the reset control (issue #7)
+0x4179e0 car_sectors  per car and logic frame: the sector under each of its 5 parts (0xd8 each, +0x1c); the car more than 10 below its sector's [+0x18] ([car + 0x4a0]): 0x415770 (a fall)
+0x415a1c car_on_roof  [car + 0x4c4] below -0.5 (or +0x39a set): a timer in +0x4f0, after it 0x415770
