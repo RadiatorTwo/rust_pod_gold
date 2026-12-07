@@ -589,7 +589,7 @@ impl Menu {
             .map(|p| p.rows.len() + 1)
             .max()
             .unwrap_or(1) as i32;
-        let h = (TOP + most * ROW_H + BOTTOM).min(MAX_H);
+        let h = (top_of(&self.pages) + most * ROW_H + BOTTOM).min(MAX_H);
         let (x, y) = ((OV_W - PANEL_W) / 2, (OV_H - h) / 2);
         [x, y, x + PANEL_W, y + h]
     }
@@ -597,7 +597,7 @@ impl Menu {
     /// The page's rows fit at full size.
     fn roomy(&self) -> bool {
         let p = self.panel();
-        TOP + self.count() as i32 * ROW_H + BOTTOM <= p[3] - p[1]
+        self.rows_top() + self.count() as i32 * ROW_H + BOTTOM <= p[3] - p[1]
     }
 
     fn row_h(&self) -> i32 {
@@ -611,26 +611,51 @@ impl Menu {
     /// How many rows the panel shows.
     fn shown(&self) -> usize {
         let p = self.panel();
-        (((p[3] - p[1] - TOP - BOTTOM) / self.row_h()).max(1) as usize).min(self.count())
+        (((p[3] - p[1] - self.rows_top() - BOTTOM) / self.row_h()).max(1) as usize).min(self.count())
     }
 
     /// Where the marks for more rows go: above the first row shown or below the last.
     fn list_edge(&self, below: bool) -> [i32; 4] {
         let p = self.panel();
         let y = if below {
-            p[1] + TOP + self.shown() as i32 * self.row_h()
+            p[1] + self.rows_top() + self.shown() as i32 * self.row_h()
         } else {
-            p[1] + TOP - 9
+            p[1] + self.rows_top() - 9
         };
         [p[0], y, p[2], y + 8]
     }
 
+    /// Tab `k`'s rectangle: as many tabs in a line as fit with their titles, the lines filled
+    /// out to the panel's width.
     fn tab(&self, k: usize) -> [i32; 4] {
         let p = self.panel();
-        let n = self.pages.len() as i32;
-        let w = (p[2] - p[0] - 4) / n;
-        let x = p[0] + 2 + k as i32 * w;
-        [x, p[1] + 2, x + w, p[1] + 24]
+        let (line, first, last) = tab_lines(&self.pages)
+            .into_iter()
+            .enumerate()
+            .find_map(|(n, (a, b))| (a..b).contains(&k).then_some((n as i32, a, b)))
+            .unwrap_or((0, k, k + 1));
+        let own: Vec<i32> = self.pages[first..last]
+            .iter()
+            .map(|pg| tab_w(pg.title))
+            .collect();
+        let room = p[2] - p[0] - 4;
+        let spare = room - own.iter().sum::<i32>();
+        let n = own.len() as i32;
+        // the spare width shared out, the remainder to the first ones
+        let extra = |i: i32| spare / n + i32::from(i < spare % n);
+        let x = p[0]
+            + 2
+            + (0..(k - first) as i32)
+                .map(|i| own[i as usize] + extra(i))
+                .sum::<i32>();
+        let i = (k - first) as i32;
+        let y = p[1] + 2 + line * TAB_H;
+        [x, y, x + own[i as usize] + extra(i), y + TAB_H - 2]
+    }
+
+    /// The rows' start below the panel's top (under the tabs).
+    fn rows_top(&self) -> i32 {
+        top_of(&self.pages)
     }
 
     /// Row `k`'s rectangle, None when it is scrolled out of view.
@@ -638,7 +663,7 @@ impl Menu {
         let at = k.checked_sub(self.top).filter(|&a| a < self.shown())?;
         let p = self.panel();
         let h = self.row_h();
-        let y = p[1] + TOP + at as i32 * h;
+        let y = p[1] + self.rows_top() + at as i32 * h;
         Some([p[0] + 10, y, p[2] - 10, y + h - 2])
     }
 
@@ -659,9 +684,44 @@ impl Menu {
 const PANEL_W: i32 = 560;
 const ROW_H: i32 = 32;
 const ROW_H_SMALL: i32 = 18;
-/// the rows' start below the panel's top (under the tabs), the room under them (notes)
-const TOP: i32 = 38;
+/// a line of tabs, the room between the tabs and the rows, the room under the rows (notes)
+const TAB_H: i32 = 24;
+const UNDER_TABS: i32 = 14;
 const BOTTOM: i32 = 60;
+
+/// A tab's width for its title (at twice the font's size).
+fn tab_w(title: &str) -> i32 {
+    text_width(title) * 2 + 20
+}
+
+/// The tabs in lines, each line the pages `a..b`: as few lines as fit, the tabs shared out
+/// evenly over them (the first lines one more).
+fn tab_lines(pages: &[Page]) -> Vec<(usize, usize)> {
+    let fits = |a: usize, b: usize| {
+        pages[a..b].iter().map(|pg| tab_w(pg.title)).sum::<i32>() <= PANEL_W - 4
+    };
+    let n = pages.len();
+    for lines in 1..n.max(1) {
+        let (per, more) = (n / lines, n % lines);
+        let mut out = Vec::new();
+        let mut a = 0;
+        for l in 0..lines {
+            let b = a + per + usize::from(l < more);
+            out.push((a, b));
+            a = b;
+        }
+        if out.iter().all(|&(a, b)| fits(a, b)) {
+            return out;
+        }
+    }
+    // one tab a line
+    (0..n.max(1)).map(|k| (k, k + 1)).collect()
+}
+
+/// The rows' start below the panel's top, under the tabs' lines.
+fn top_of(pages: &[Page]) -> i32 {
+    2 + tab_lines(pages).len() as i32 * TAB_H + UNDER_TABS
+}
 /// the tallest panel
 const MAX_H: i32 = 460;
 
