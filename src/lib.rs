@@ -220,7 +220,7 @@ static PACING: Pacing = Pacing;
 impl win32::GlideExt for Pacing {
     fn before_shown(&self) {
         subpixel::picture_done();
-        win32::platform::frame_limit::pace(&frames::PACER, std::time::Duration::from_millis(1));
+        frames::pace();
     }
     fn vertex(&self, x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
         subpixel::vertex(x, y, oow)
