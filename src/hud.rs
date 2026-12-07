@@ -118,13 +118,13 @@ static PARTS: [&Part; 10] = [
 pub fn page() -> Page {
     let mut rows = vec![Row::on_off(
         "In the corners",
-        "Wide races: the HUD's parts at the frame's edges; off: all in the 4:3 middle",
+        "Wide races: the HUD's parts at the frame's edges. Off: all in the 4:3 middle",
         || CORNERS.get(),
         |on| CORNERS.set(on),
     )];
     rows.push(Row::on_off(
         "Steady messages",
-        "Split times and messages shown steadily; off: the original's blink (one picture off every quarter second, a flicker)",
+        "Split times and messages shown steadily. Off: the original's blink (one picture off every quarter second, a flicker)",
         || STEADY.get(),
         |on| STEADY.set(on),
     ));

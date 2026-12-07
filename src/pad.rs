@@ -26,8 +26,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use win32::PadStart;
 use win32::platform::dinput::{self, Pad};
-use win32::platform::{guest_call, mem};
 use win32::platform::setting::Setting;
+use win32::platform::{guest_call, mem};
 
 /// Gas and brake also with the left stick's Y (F10, Controls), off by default.
 pub static STICK_PEDALS: Setting = Setting::new("StickPedals", "STICK_PEDALS", false);
@@ -128,14 +128,35 @@ static LAST_RACE_FRAME: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn steering(c: &mut Cpu) {
     *LAST_RACE_FRAME.lock().unwrap() = Some(Instant::now());
-    let Some(d) = drive_of(c.r[0]) else {
-        return call_original(c, STEERING.at());
+    let car = c.r[0];
+    let lock = speed_lock(car);
+    let Some(d) = drive_of(car) else {
+        return limited(c, STEERING, car + 0x484, lock);
     };
     // the pad's action bits from our controls, not from the game's table for its buttons
     let bits = c.r[2] & !ALL_BITS | d.bits;
     c.r[2] = bits;
     mem().wr32(c.r[1] + 0x34, bits);
-    limited(c, STEERING, d.car + 0x484, d.steer);
+    limited(c, STEERING, car + 0x484, d.steer * lock);
+}
+
+/// Steering limited by the speed (F10, Advanced), off by default.
+pub static SPEED_STEERING: Setting = Setting::new("SpeedSteering", "SPEED_STEERING", false);
+
+/// The speed at which the full lock is halved (a car's top speed is about 60).
+const HALF_LOCK_SPEED: f32 = 40.0;
+
+/// How much of the full lock a car may use at its speed (0...1). The game's lock is the same at
+/// every speed, so the faster the car, the sharper the same stick or key turns it.
+fn speed_lock(car: u32) -> f32 {
+    if !SPEED_STEERING.get() {
+        return 1.0;
+    }
+    let m = mem();
+    // the car's velocity (+0x294, 16.16)
+    let v = |o: u32| m.rd32(car + 0x294 + o) as i32 as f32 / 65536.0;
+    let speed = (v(0).powi(2) + v(4).powi(2) + v(8).powi(2)).sqrt();
+    1.0 / (1.0 + speed / HALF_LOCK_SPEED)
 }
 
 /// A car's gas (0x418068: eax the car, edx its joystick record, bl the action bits), every

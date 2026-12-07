@@ -88,7 +88,7 @@ fn fov_choice() -> u32 {
 pub fn fov_option() -> win32::platform::options::Row {
     win32::platform::options::Row::choice(
         "Field of view",
-        "Degrees across at 4:3; narrower: less distortion at the edges and walls that do not swim in turns",
+        "Degrees across at 4:3. Narrower: less distortion at the edges and walls that do not swim in turns",
         || {
             let own = f32::from_bits(OWN_FOCAL.load(Ordering::Relaxed)) as f64;
             let names = FOV_CHOICES

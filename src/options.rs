@@ -1,7 +1,7 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
 //! resolution, vsync, frame rate limit, pictures, widescreen), the HUD (hud.rs: its parts
 //! in the corners, each shown or hidden), the game's language, and Advanced (field of view,
-//! sub-pixel geometry, upright verticals, draw distance, shadows, quick sound, car detail, collision boxes),
+//! sub-pixel geometry, upright verticals, draw distance, shadows, quick sound, car detail, collision boxes, speed steering),
 //! the controls (controls.rs) and Gameplay. Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
@@ -31,40 +31,46 @@ pub fn pages() -> Vec<Page> {
                 crate::wide::fov_option(),
                 Row::on_off(
                     "Sub-pixel geometry",
-                    "Polygons at their exact place; off: the original's whole pixels (they wobble)",
+                    "Polygons at their exact place. Off: the original's whole pixels (they wobble)",
                     || crate::subpixel::SUBPIXEL.get(),
                     |on| crate::subpixel::SUBPIXEL.set(on),
                 ),
                 crate::upright::option(),
                 Row::on_off(
                     "Draw distance",
-                    "The whole track drawn far ahead; off: the original's (scenery pops in, gaps)",
+                    "The whole track drawn far ahead. Off: the original's (scenery pops in, gaps)",
                     || crate::view::DRAW_DISTANCE.get(),
                     |on| crate::view::DRAW_DISTANCE.set(on),
                 ),
                 Row::on_off(
                     "Shadows",
-                    "Car shadows always on the ground; off: the original's (they vanish now and then)",
+                    "Car shadows always on the ground. Off: the original's (they vanish now and then)",
                     || crate::shadow::SHADOW_GROUND.get(),
                     |on| crate::shadow::SHADOW_GROUND.set(on),
                 ),
                 Row::on_off(
                     "Quick sound",
-                    "Sounds 60 ms after what makes them; off: the original's second (from the next start)",
+                    "Sounds 60 ms after what makes them. Off: the original's second (from the next start)",
                     || crate::mixer::LOW_LATENCY.get(),
                     |on| crate::mixer::LOW_LATENCY.set(on),
                 ),
                 Row::on_off(
                     "Car detail",
-                    "Cars always with their full model; off: simpler ones from a short distance",
+                    "Cars always with their full model. Off: simpler ones from a short distance",
                     || crate::view::CAR_DETAIL.get(),
                     |on| crate::view::CAR_DETAIL.set(on),
                 ),
                 Row::on_off(
                     "Collision boxes",
-                    "Cars touch where their bodies do; off: the original's (they bounce off with a gap)",
+                    "Cars touch where their bodies do. Off: the original's (they bounce off with a gap)",
                     || crate::collision::EXACT.get(),
                     |on| crate::collision::EXACT.set(on),
+                ),
+                Row::on_off(
+                    "Speed steering",
+                    "Less steering lock the faster the car. Off: the original's (the same lock at every speed)",
+                    || crate::pad::SPEED_STEERING.get(),
+                    |on| crate::pad::SPEED_STEERING.set(on),
                 ),
             ],
         },
@@ -75,7 +81,7 @@ pub fn pages() -> Vec<Page> {
                 language_row(),
                 Row::on_off(
                     "Save every race",
-                    "A championship can be saved after every race; off: the original's every fourth",
+                    "A championship can be saved after every race. Off: the original's every fourth",
                     || crate::championship::SAVE_EVERY_RACE.get(),
                     |on| crate::championship::SAVE_EVERY_RACE.set(on),
                 ),
@@ -123,7 +129,7 @@ pub fn language() -> &'static str {
 fn language_row() -> Row {
     Row::choice(
         "Language",
-        "Texts, menus and the intro's voice; used from the next start",
+        "Texts, menus and the intro's voice. Used from the next start",
         || {
             let mut names = vec![format!("System ({})", system_language())];
             names.extend(LANGUAGES.iter().map(|l| l.to_string()));

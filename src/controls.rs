@@ -261,7 +261,7 @@ pub fn page() -> Page {
         rows.push(
             Row::bind(
                 a.key_row,
-                "The key for it (Enter, then the key; Delete: the default)",
+                "The key for it (Enter, then the key. Delete: the default)",
                 move || dinput::dik_name(a.key()),
                 move |b| {
                     if let Bound::Key(k) = b {
@@ -277,7 +277,7 @@ pub fn page() -> Page {
         rows.push(
             Row::bind(
                 a.pad_row,
-                "The pad control for it (Enter, then a button or a stick's direction; Delete: the default)",
+                "The pad control for it (Enter, then a button or a stick's direction. Delete: the default)",
                 move || pad_name(a.pad_control()),
                 move |b| {
                     if let Bound::Pad(c) = b {
@@ -293,7 +293,7 @@ pub fn page() -> Page {
     rows.push(
         Row::bind(
             "Keyboard: reset car",
-            "Puts the car back on the track (Enter, then the key; Delete: the default)",
+            "Puts the car back on the track (Enter, then the key. Delete: the default)",
             move || dinput::dik_name(r.key()),
             move |b| {
                 if let Bound::Key(k) = b {
@@ -307,7 +307,7 @@ pub fn page() -> Page {
     rows.push(
         Row::bind(
             "Pad: reset car",
-            "Puts the car back on the track (Enter, then a button or a stick's direction; Delete: the default)",
+            "Puts the car back on the track (Enter, then a button or a stick's direction. Delete: the default)",
             move || pad_name(r.pad_control()),
             move |b| {
                 if let Bound::Pad(c) = b {
