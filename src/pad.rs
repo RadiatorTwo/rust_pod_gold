@@ -87,6 +87,48 @@ pub fn steering(c: &mut Cpu) {
     call_original(c, STEERING.at());
 }
 
+/// The analog flags of both joysticks (0x46a080, at a race's start): per joystick (0x34 bytes
+/// from 0x655fec; +0x2c its kind: 1 Pad, 2 Wheel, 3 Joystick) the byte +0x30 says which
+/// controls come from its axes: 1 and 2 steering, 4 and 8 gas and brake (0x418a53, 0x418084).
+/// They follow the first two values of the player's assignment (Ubi.ini Player1Wheel, ...):
+/// the first 16 gives 1, else the second 16 gives 2; the first 1 gives 4, else the second 1
+/// gives 8. For a Joystick the game adds these bits, for a Wheel it ANDs them into the byte it
+/// has just set to 0: a Wheel never had analog steering, gas or brake (issue #6; the
+/// controls screen set the byte by itself until the next race).
+pub const ANALOG_FLAGS: Us = Us(0x46a080);
+/// Player 1's joystick (Ubi.ini Player1DeviceNumber: 1 the first, 2 the second)
+const PLAYER1_JOYSTICK: Us = Us(0x500f80);
+/// the Wheel assignments: player 1's, the other player's (their values from +8)
+const WHEEL_P1: Us = Us(0x5010a8);
+const WHEEL_OTHER: Us = Us(0x501258);
+
+pub fn analog_flags(c: &mut Cpu) {
+    let joysticks = c.r[0];
+    call_original(c, ANALOG_FLAGS.at());
+    let m = win32::platform::mem();
+    let player1 = m.rd32(PLAYER1_JOYSTICK.at()).wrapping_sub(1);
+    for k in 0..2 {
+        let j = joysticks + 0x34 * k;
+        if m.rd8(j + 0x2c) != 2 {
+            continue;
+        }
+        let table = if k == player1 { WHEEL_P1 } else { WHEEL_OTHER }.at();
+        let (first, second) = (m.rd32(table + 8), m.rd32(table + 0xc));
+        let mut flags = 0;
+        if first == 16 {
+            flags |= 1;
+        } else if second == 16 {
+            flags |= 2;
+        }
+        if first == 1 {
+            flags |= 4;
+        } else if second == 1 {
+            flags |= 8;
+        }
+        m.wr8(j + 0x30, flags);
+    }
+}
+
 /// A race runs (not paused): the steering ran in the last quarter second.
 fn racing() -> bool {
     LAST_RACE_FRAME

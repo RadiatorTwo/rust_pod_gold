@@ -22,6 +22,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::frames::SCENE, crate::frames::scene),
         (crate::pad::STEERING, crate::pad::steering),
         (crate::pad::CONTROL_NAME, crate::pad::control_name),
+        (crate::pad::ANALOG_FLAGS, crate::pad::analog_flags),
         (crate::subpixel::PROJECT, crate::subpixel::project),
         (crate::subpixel::CLIP, crate::subpixel::clip),
         (crate::subpixel::NEAR_CLIP, crate::subpixel::near_clip),
