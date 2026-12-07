@@ -66,9 +66,11 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 - Build: `cargo build --release --workspace` (without `--workspace` rtools stays old).
 - Run: `target/release/rust_pod_gold.exe game_files/POD/WPOD3DFX.EXE`.
   Test runs always with `RUSTPODGOLD_BACKGROUND=1` (the user keeps working on the main monitor).
-- Into a race (scripted): `RUSTPODGOLD_INPUT="6000:click@250,166 9000:click@190,70
-  12000:click@573,427 15000:click@410,436"` (main menu: single player; single race; track OK;
-  car OK). The race shows at about 15.5 s.
+- Into a race (scripted): `RUSTPODGOLD_INPUT="1300:Enter 3600:Enter 4300:Enter
+  8500:click@250,166 11500:click@190,70 14500:click@573,427 17500:click@410,436"` (the Enters
+  skip the intro movies, the main menu shows at about 7.3 s; then single player, single race,
+  track OK, car OK). The race shows at about 18 s. A scripted pad: `19000:pad@RT=1*25000`,
+  `23500:pad@LX=0.3*1500` (control=value*ms).
 - Screenshots: `RUSTPODGOLD_SHOT='shotN/s{t}.png'` into a new folder each run (shot*/ is
   git-ignored; Claude may not delete them with a wildcard, ask the user).
 - After a fatal "call to unknown address": the function discovery missed an entry
