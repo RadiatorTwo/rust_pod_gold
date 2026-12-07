@@ -796,10 +796,23 @@ impl Shared {
             }
         }
         let _ = surface.swap_buffers(&self.context);
+        if vsync != 0 && SWAP_WAIT.load(std::sync::atomic::Ordering::Relaxed) {
+            unsafe { self.gl.finish() };
+        }
         #[cfg(not(windows))]
         release_surface(&self.context);
         out
     }
+}
+
+/// The present thread waits for each swap (`set_swap_wait`).
+static SWAP_WAIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// With vsync, the present thread waits until each swap is done: the game, waiting for the
+/// present thread, then runs at the display's refresh, without pictures queued in the driver
+/// ahead of the screen (a port whose logic runs in whole refreshes).
+pub fn set_swap_wait(on: bool) {
+    SWAP_WAIT.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Vsync: the picture changes only at the display's refresh (no tearing in fullscreen; in a

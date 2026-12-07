@@ -175,12 +175,25 @@ impl Action {
     }
 }
 
-/// A stick inside this is at rest (a resting stick is rarely exactly 0).
-const DEAD_ZONE: f32 = 0.08;
+/// The stick's dead zone, a choice of the Controls page (`PadDeadZone`, in percent): a stick
+/// inside it is at rest (a resting stick is rarely exactly 0). Zero for hall-effect sticks.
+const DEAD_ZONES: [u32; 7] = [0, 3, 5, 8, 12, 16, 20];
+const DEAD_ZONE_DEFAULT: u32 = 8;
+static DEAD_ZONE: AtomicU32 = AtomicU32::new(u32::MAX);
+
+fn dead_zone_percent() -> u32 {
+    dword(
+        &DEAD_ZONE,
+        "PadDeadZone",
+        |v| DEAD_ZONES.contains(&v),
+        DEAD_ZONE_DEFAULT,
+    )
+}
 
 /// A stick's value (0...1) less its dead zone.
 pub fn dead_zone(v: f32) -> f32 {
-    ((v - DEAD_ZONE) / (1.0 - DEAD_ZONE)).max(0.0)
+    let dead = dead_zone_percent() as f32 / 100.0;
+    ((v - dead) / (1.0 - dead)).max(0.0)
 }
 
 /// A pad control's name.
@@ -310,6 +323,18 @@ pub fn page() -> Page {
         "Gas and brake with the left stick too (up, down)",
         || crate::pad::STICK_PEDALS.get(),
         |on| crate::pad::STICK_PEDALS.set(on),
+    ));
+    rows.push(Row::choice(
+        "Pad: dead zone",
+        "Stick travel ignored around the middle; 0 for hall-effect sticks",
+        || {
+            let cur = DEAD_ZONES.iter().position(|&v| v == dead_zone_percent());
+            (
+                DEAD_ZONES.iter().map(|v| format!("{v}%")).collect(),
+                cur.unwrap_or(0),
+            )
+        },
+        |k| set_dword(&DEAD_ZONE, "PadDeadZone", DEAD_ZONES[k]),
     ));
     Page {
         title: "Controls",
