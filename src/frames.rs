@@ -67,87 +67,6 @@ pub static PACER: Pacer = Pacer::new();
 /// The logic's clocks by rate (one for each rate used so far).
 static CLOCKS: Mutex<Vec<(u32, &'static LogicClock)>> = Mutex::new(Vec::new());
 
-/// The rate in `LAST` of a race locked to the display (`Lock`).
-const LOCKED: u32 = 0;
-
-/// With vsync the race locked to the display's refreshes: a picture every `refreshes`, a logic
-/// frame every `pictures` pictures (the fewest that keep it at most `RATE_MAX` a second), the
-/// swap pacing, the pictures between at exact steps (`k / pictures` of a frame). The logic by
-/// our clock beside the display's, the pictures' places from when our clock said they would
-/// be shown, had a light judder at 120 Hz (issue #8; also with vsync).
-#[derive(Clone, Copy, PartialEq)]
-struct Lock {
-    /// a refresh of the display
-    every: Duration,
-    refreshes: u32,
-    pictures: u32,
-}
-
-impl Lock {
-    /// The race's lock now: vsync on and the display's refresh known.
-    fn now() -> Option<Lock> {
-        if !frame_limit::vsync() {
-            return None;
-        }
-        let every = refresh()?;
-        let min = frame_limit::min_period();
-        let refreshes = (min.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32;
-        let rate = 1.0 / (every * refreshes).as_secs_f64();
-        let pictures = (rate / RATE_MAX as f64 - 0.01).ceil().max(1.0) as u32;
-        Some(Lock {
-            every,
-            refreshes,
-            pictures,
-        })
-    }
-
-    /// A logic frame's length.
-    fn frame(&self) -> Duration {
-        self.every * (self.refreshes * self.pictures)
-    }
-
-    /// The game's clock in its units at logic frame `n`.
-    fn units(&self, n: u64) -> u64 {
-        (n as f64 * self.frame().as_secs_f64() * UNITS_A_SECOND as f64).round() as u64
-    }
-}
-
-/// A refresh of the window's display: its refresh rate (Windows says 59 for 59.94 Hz), the
-/// compositor's more exact period when the two agree (the compositor's can be another
-/// display's).
-fn refresh() -> Option<Duration> {
-    let hz = win32::platform::window::refresh_hz().filter(|&hz| hz >= 20.0);
-    let vblank = win32::platform::window::vblank()
-        .map(|(_, every)| every)
-        .filter(|e| !e.is_zero());
-    match (hz, vblank) {
-        (Some(hz), Some(v)) if (v.as_secs_f64() * hz - 1.0).abs() < 0.02 => Some(v),
-        (Some(hz), _) => Some(Duration::from_secs_f64(1.0 / hz)),
-        (None, v) => v,
-    }
-}
-
-/// The lock the race runs with (None: by our clock).
-static LOCK: Mutex<Option<Lock>> = Mutex::new(None);
-/// The picture between logic frames being drawn (1 to `pictures - 1`), locked.
-static PICTURE_K: AtomicU32 = AtomicU32::new(0);
-
-/// At each buffer swap: in a locked race the swap paces (each picture shown for `refreshes`,
-/// the present thread waiting for each swap), our clock only in case the driver ignores
-/// vsync; else `frame_limit::pace`.
-pub fn pace() {
-    let lock = *LOCK.lock().unwrap();
-    let lock = lock.filter(|_| racing().is_some_and(|(_, _, r)| r == LOCKED));
-    win32::platform::gl::set_swap_wait(lock.is_some());
-    match lock {
-        Some(l) => {
-            win32::platform::gl::set_swap_interval(l.refreshes);
-            PACER.pace((l.every * l.refreshes).div_f64(1.02));
-        }
-        None => frame_limit::pace(&PACER, Duration::from_millis(1)),
-    }
-}
-
 /// The last race step: when, its logic frame's number and the rate.
 static LAST: Mutex<Option<(Instant, u64, u32)>> = Mutex::new(None);
 /// The newest logic frame's number.
@@ -167,11 +86,10 @@ fn picture_period() -> Duration {
     if !frame_limit::vsync() {
         return min;
     }
-    let refresh = win32::platform::window::vblank()
-        .map(|(_, every)| every)
-        .or_else(|| {
-            win32::platform::window::refresh_hz().map(|hz| Duration::from_secs_f64(1.0 / hz))
-        });
+    // the window's display first: the compositor's period is the main display's
+    let refresh = win32::platform::window::refresh_hz()
+        .map(|hz| Duration::from_secs_f64(1.0 / hz))
+        .or_else(|| win32::platform::window::vblank().map(|(_, every)| every));
     match refresh {
         Some(every) if !every.is_zero() => {
             every * (min.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32
@@ -228,10 +146,6 @@ pub fn race_step(c: &mut Cpu) -> u32 {
     // (called after the time step returned: esp is the race function's)
     let views = mem().rd8(c.r[ESP] + VIEWS_LOCAL) as u32;
     VIEWS.store(views, Ordering::Relaxed);
-    if let Some(lock) = Lock::now() {
-        return locked_step(c, lock);
-    }
-    *LOCK.lock().unwrap() = None;
     let period = picture_period();
     let rate = rate(period);
     let logic = clock(rate);
@@ -253,45 +167,6 @@ pub fn race_step(c: &mut Cpu) -> u32 {
         units(1, rate)
     } else {
         units(n, rate) - units(prev, rate)
-    };
-    step.min(STEP_MAX) as u32
-}
-
-/// `race_step` locked to the display: the pictures between (each swap waits for its
-/// refresh), then the step of one logic frame.
-fn locked_step(c: &mut Cpu, lock: Lock) -> u32 {
-    let last = racing();
-    let same = std::mem::replace(&mut *LOCK.lock().unwrap(), Some(lock)) == Some(lock);
-    if !same {
-        let frame = lock.frame().as_secs_f64();
-        eprintln!(
-            "race: locked to the display, a picture every {} refreshes, {} a logic frame, \
-             {:.1} logic frames a second",
-            lock.refreshes,
-            lock.pictures,
-            1.0 / frame
-        );
-    }
-    let n = match last {
-        Some((_, n, LOCKED)) if same => {
-            for k in 1..lock.pictures {
-                PICTURE_K.store(k, Ordering::Relaxed);
-                picture(c);
-            }
-            n + 1
-        }
-        // a new race, back from a pause or another pace: anew
-        _ => {
-            crate::pictures::forget();
-            0
-        }
-    };
-    *LAST.lock().unwrap() = Some((Instant::now(), n, LOCKED));
-    FRAME.store(n, Ordering::Relaxed);
-    let step = if n == 0 {
-        lock.units(1)
-    } else {
-        lock.units(n) - lock.units(n - 1)
     };
     step.min(STEP_MAX) as u32
 }
@@ -342,19 +217,7 @@ pub fn scene(c: &mut Cpu) {
     if !PICTURE.load(Ordering::Relaxed) {
         crate::pictures::noted(FRAME.load(Ordering::Relaxed));
     }
-    let alpha = if rate == LOCKED {
-        // the logic frame's own: the newest noted (the memory's); the k-th picture after it:
-        // k / pictures towards the logic's next
-        let pictures = LOCK.lock().unwrap().map_or(1, |l| l.pictures);
-        let k = if PICTURE.load(Ordering::Relaxed) {
-            PICTURE_K.load(Ordering::Relaxed)
-        } else {
-            0
-        };
-        Some(256 + 256 * k / pictures)
-    } else {
-        alpha(clock(rate))
-    };
+    let alpha = alpha(clock(rate));
     crate::pictures::draw(alpha, || call_original(c, SCENE.at()));
 }
 

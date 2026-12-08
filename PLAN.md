@@ -54,6 +54,14 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   swap, clear and the scene again, the static data put back, the cars' drawn groups and the
   camera a frame late between the last two frames. Measured (picture log): even steps at 60,
   144, 240 and unlimited (~500 fps); computer cars drive, pause and resume work
+- [x] pictures on the window's own display (issue #8, 2026-12-08): v0.9.0 locked the race to
+  the display (the logic stepped by the count of swaps), which ran 2x on 120 Hz and 4x on
+  240 Hz beside a 60 Hz main display (the compositor's rate is the main display's) and slow
+  whenever a picture missed its refresh; taken out again, the logic by the clock as before.
+  The periodic stutter is fixed in the pace instead: the refresh rate of the window's display
+  (`window::refresh_hz`, looked up at `pump`), the compositor's refreshes only on the main
+  display, else the refreshes the swaps show (vsync, glFinish after each swap,
+  `gl::swap_grid`, F10 Advanced "Display pace", on)
 - [x] sub-pixel geometry (src/subpixel.rs, F10 Advanced "Sub-pixel geometry", on): the game
   projects to whole pixels (0x4db97c), the polygons wobbled; the exact places are noted at the
   projection and given to Glide's vertices with the same pixel and z (`GlideExt::vertex`). The

@@ -29,6 +29,7 @@ pub fn pages() -> Vec<Page> {
             title: "Advanced",
             rows: vec![
                 crate::wide::fov_option(),
+                options::display_pace(),
                 Row::on_off(
                     "Sub-pixel geometry",
                     "Polygons at their exact place. Off: the original's whole pixels (they wobble)",
