@@ -187,7 +187,7 @@ impl Game for MyGame {
 
     fn glide(&self) -> Option<&'static dyn win32::GlideExt> {
         if pvr() {
-            return None;
+            return Some(&PVR_PACING);
         }
         Some(&PACING)
     }
@@ -199,6 +199,7 @@ impl Game for MyGame {
         write_ubi_ini();
         if pvr() {
             write_sglhw_ini();
+            win32::platform::sgl_list::set_tween(frames::tween);
         }
     }
 }
@@ -292,6 +293,18 @@ impl win32::GlideExt for Pacing {
     }
     fn aspect(&self, window: Option<f32>) -> f32 {
         wide::aspect(window)
+    }
+}
+
+/// The PowerVR build's frame pace: the same (its pictures go through our Glide too), without
+/// the 3dfx build's vertices and widescreen.
+struct PvrPacing;
+
+static PVR_PACING: PvrPacing = PvrPacing;
+
+impl win32::GlideExt for PvrPacing {
+    fn before_shown(&self) {
+        win32::platform::frame_limit::pace(&frames::PACER, std::time::Duration::from_millis(1));
     }
 }
 

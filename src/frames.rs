@@ -146,6 +146,12 @@ pub fn race_step(c: &mut Cpu) -> u32 {
     // (called after the time step returned: esp is the race function's)
     let views = mem().rd8(c.r[ESP] + VIEWS_LOCAL) as u32;
     VIEWS.store(views, Ordering::Relaxed);
+    logic_step(|| picture(c))
+}
+
+/// A race's next logic frame (both builds): `picture` draws a picture between frames while the
+/// frame is not due; returns the frame's time step in the game's units.
+pub fn logic_step(picture: impl FnMut()) -> u32 {
     let period = picture_period();
     let rate = rate(period);
     let logic = clock(rate);
@@ -155,7 +161,7 @@ pub fn race_step(c: &mut Cpu) -> u32 {
         logic.reset();
         crate::pictures::forget();
     }
-    let (n, _) = logic.frame(|| picture(c), &PACER, period);
+    let (n, _) = logic.frame(picture, &PACER, period);
     let prev = match last {
         Some((_, p, r)) if r == rate && n > p => p,
         // the first frame (n = 0) or a clock started anew: one frame
@@ -169,6 +175,15 @@ pub fn race_step(c: &mut Cpu) -> u32 {
         units(n, rate) - units(prev, rate)
     };
     step.min(STEP_MAX) as u32
+}
+
+/// The PowerVR build's pictures (`win32::platform::sgl_list::set_tween`): the newest logic
+/// frame and where a picture drawn now is, from the frame before it (0) to it (1). Its lists
+/// change only after the time step, so there is nothing past the newest frame to show.
+pub fn tween() -> Option<(u64, f32)> {
+    let (_, _, rate) = racing()?;
+    let alpha = alpha(clock(rate))?.min(256);
+    Some((FRAME.load(Ordering::Relaxed), alpha as f32 / 256.0))
 }
 
 /// A picture between logic frames: the race's drawing again (the HUD over the last picture, its

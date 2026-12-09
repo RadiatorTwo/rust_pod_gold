@@ -18,7 +18,7 @@
 //! - Light and shadow volumes are not drawn (they are never visible themselves).
 
 use super::sgl::{self, Corner};
-use super::{arg, log, mem};
+use super::{arg, log, mem, tween};
 use recomp::rt::Cpu;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -139,6 +139,170 @@ impl Mat {
         let row = |a: V3| [a[0], a[1], a[2], -dot(a, t)];
         Mat([row(x), row(y), row(z)])
     }
+
+    /// The 3x3 part as a rotation and the length of each axis (column), if it is one with
+    /// its axes scaled (no reflection, no shear).
+    fn rotation_scale(&self) -> Option<([f64; 9], [f64; 3])> {
+        let m = &self.0;
+        let s: [f64; 3] =
+            std::array::from_fn(|j| (0..3).map(|i| (m[i][j] as f64).powi(2)).sum::<f64>().sqrt());
+        if s.iter().any(|&v| v < 1e-9) {
+            return None;
+        }
+        let r: [f64; 9] = std::array::from_fn(|k| m[k / 3][k % 3] as f64 / s[k % 3]);
+        let det = r[0] * (r[4] * r[8] - r[5] * r[7]) - r[1] * (r[3] * r[8] - r[5] * r[6])
+            + r[2] * (r[3] * r[7] - r[4] * r[6]);
+        (tween::is_rotation(&r, 0.02) && det > 0.0).then_some((r, s))
+    }
+}
+
+/// The most a transform's origin moves between two logic frames to be interpolated: more is a
+/// jump (a car put back on the track, the camera switched). POD's cars went 0.75 a frame at
+/// 166 km/h (measured, 90 frames a second).
+const MAX_STEP: f32 = 10.0;
+
+/// `a` to `b` by `t` (0..1): the origin on a line, rotations the short way (quaternions),
+/// the axes' lengths on a line; anything else element by element. None: a jump (take `b`).
+fn mix(a: &Mat, b: &Mat, t: f32) -> Option<Mat> {
+    if a == b {
+        return Some(*b);
+    }
+    let origin = |m: &Mat| [m.0[0][3], m.0[1][3], m.0[2][3]];
+    let d = sub(origin(b), origin(a));
+    if dot(d, d).sqrt() > MAX_STEP {
+        return None;
+    }
+    let l = |p: f32, q: f32| p + (q - p) * t;
+    let mut r = Mat(std::array::from_fn(|i| {
+        std::array::from_fn(|j| l(a.0[i][j], b.0[i][j]))
+    }));
+    if let (Some((ra, sa)), Some((rb, sb))) = (a.rotation_scale(), b.rotation_scale()) {
+        let (qa, mut qb) = (tween::quat(&ra), tween::quat(&rb));
+        let mut dt: f64 = (0..4).map(|i| qa[i] * qb[i]).sum();
+        if dt < 0.0 {
+            qb = qb.map(|v| -v);
+            dt = -dt;
+        }
+        // more than 60° in a frame: which way it turned cannot be told
+        if dt < 0.866 {
+            return None;
+        }
+        let t = t as f64;
+        let q: [f64; 4] = std::array::from_fn(|i| qa[i] + (qb[i] - qa[i]) * t);
+        let n = q.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let rot = tween::from_quat(q.map(|v| v / n));
+        for i in 0..3 {
+            for j in 0..3 {
+                r.0[i][j] = (rot[3 * i + j] * (sa[j] + (sb[j] - sa[j]) * t)) as f32;
+            }
+        }
+    }
+    Some(r)
+}
+
+// ---- pictures between logic frames -------------------------------------------------------------
+
+/// Where a picture drawn now is in the game's race (set by the game, `set_tween`): the newest
+/// logic frame's number and the share of the way from the frame before it (0..1). None:
+/// not in a race, every picture as the lists are.
+static TWEEN: Mutex<Option<fn() -> Option<(u64, f32)>>> = Mutex::new(None);
+
+/// The game's clock for pictures between its logic frames (`picture`).
+pub fn set_tween(f: fn() -> Option<(u64, f32)>) {
+    *TWEEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(f);
+}
+
+fn tween_now() -> Option<(u64, f32)> {
+    (*TWEEN.lock().unwrap_or_else(|e| e.into_inner()))?()
+}
+
+/// The transforms at the last two logic frames, by item (an item's number is never used
+/// again, so the same number is the same transform).
+struct Noted {
+    frame: u64,
+    cur: HashMap<usize, Mat>,
+    prev: HashMap<usize, Mat>,
+}
+
+static NOTED: Mutex<Option<Noted>> = Mutex::new(None);
+
+/// The renders of the last frame (viewport or device, camera or list), drawn again by a
+/// picture.
+static RENDERS: Mutex<Vec<(i32, i32)>> = Mutex::new(Vec::new());
+
+impl Scene {
+    fn transforms(&self) -> HashMap<usize, Mat> {
+        self.items
+            .iter()
+            .enumerate()
+            .filter_map(|(k, it)| match it {
+                Some(Item::Transform(m)) => Some((k, *m)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// At logic frame `frame`'s own render: the transforms as they are.
+    fn note(&self, frame: u64) {
+        let mut n = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+        let cur = self.transforms();
+        *n = Some(match n.take() {
+            Some(old) if old.frame == frame => Noted { cur, ..old },
+            Some(old) if old.frame + 1 == frame => Noted {
+                frame,
+                cur,
+                prev: old.cur,
+            },
+            _ => Noted {
+                frame,
+                cur,
+                prev: HashMap::new(),
+            },
+        });
+    }
+
+    /// `f` with every noted transform at `t` of the way from the frame before to the newest
+    /// noted one, then put back.
+    fn tweened<R>(&mut self, t: f32, f: impl FnOnce(&Scene) -> R) -> R {
+        let mut put = Vec::new();
+        if let Some(n) = NOTED.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            for (&k, cur) in &n.cur {
+                let Some(prev) = n.prev.get(&k) else { continue };
+                if let (Some(m), Some(Some(Item::Transform(now)))) =
+                    (mix(prev, cur, t), self.items.get_mut(k))
+                {
+                    put.push((k, *now));
+                    *now = m;
+                }
+            }
+        }
+        let r = f(self);
+        for (k, m) in put {
+            self.items[k] = Some(Item::Transform(m));
+        }
+        r
+    }
+}
+
+/// A picture between two logic frames: the last frame's renders again, everything noted at
+/// its place between them, the game's HUD of the last frame over it, shown. False: not in a
+/// race, nothing drawn.
+pub fn picture(c: &mut Cpu) -> bool {
+    let (Some((_, t)), Some((w, h))) = (tween_now(), sgl::screen()) else {
+        return false;
+    };
+    let renders = RENDERS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if renders.is_empty() {
+        return false;
+    }
+    for (target, what) in renders {
+        let (polys, rect, background) = with(|s| s.tweened(t, |s| s.polys(target, what, w, h)));
+        for (texture, translucent, fog, corners) in &polys {
+            sgl::add_polygon(*texture, *translucent, *fog, true, corners);
+        }
+        sgl::show(c, rect.map(|v| v as u32), background, sgl::Out::Keep);
+    }
+    sgl::show_with_hud(c)
 }
 
 // ---- the display lists -------------------------------------------------------------------------
@@ -1513,7 +1677,8 @@ pub(super) fn sgl_render(c: &mut Cpu) -> u32 {
     };
     // address mode: the game's frame runs first (it changes the lists), and says where the
     // picture goes; once a frame, at its first render
-    let out = if NEW_FRAME.swap(false, Ordering::Relaxed) {
+    let first = NEW_FRAME.swap(false, Ordering::Relaxed);
+    let out = if first {
         let a = sgl::next_address(c);
         ADDR.store(
             a.map_or(0, |a| a.0 as u64 | (a.1 as u64) << 32 | (a.2 as u64) << 48),
@@ -1537,9 +1702,44 @@ pub(super) fn sgl_render(c: &mut Cpu) -> u32 {
         }
         (true, None) => sgl::Out::Show,
     };
-    let polys = with(|s| {
+    {
+        let mut r = RENDERS.lock().unwrap_or_else(|e| e.into_inner());
+        if first {
+            r.clear();
+        }
+        r.push((target, what));
+    }
+    let tween = tween_now();
+    let (polys, rect, background) = with(|s| {
         s.complete(ALL);
-        let vp = s.viewports.get(&target).copied().unwrap_or_else(|| {
+        match tween {
+            // a race's logic frame: its transforms noted, its picture a frame late as every
+            // picture between (`picture`)
+            Some((frame, t)) => {
+                s.note(frame);
+                s.tweened(t, |s| s.polys(target, what, w, h))
+            }
+            None => {
+                *NOTED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                s.polys(target, what, w, h)
+            }
+        }
+    });
+    for (texture, translucent, fog, corners) in &polys {
+        sgl::add_polygon(*texture, *translucent, *fog, true, corners);
+    }
+    sgl::show(c, rect.map(|v| v as u32), background, out);
+    0
+}
+
+/// A render's polygons: texture, translucent, fog colour, corners.
+type Polys = Vec<(Option<i32>, bool, Option<V3>, Vec<Corner>)>;
+
+impl Scene {
+    /// What a render of `what` (a camera or a list) into `target` (a viewport or the
+    /// device, `w` x `h`) draws: the polygons, the viewport's rectangle, the background.
+    fn polys(&self, target: i32, what: i32, w: u32, h: u32) -> (Polys, [i32; 4], V3) {
+        let vp = self.viewports.get(&target).copied().unwrap_or_else(|| {
             let (w, h) = (w as f32, h as f32);
             let (xc, yc) = ((w - 2.0) / 2.0, h / 2.0);
             Viewport {
@@ -1547,9 +1747,9 @@ pub(super) fn sgl_render(c: &mut Cpu) -> u32 {
                 cam: [xc - yc, 0.0, xc + yc, h - 1.0],
             }
         });
-        let (cam, view_m, root) = match s.named(what).map(|k| (k, s.item(k))) {
+        let (cam, view_m, root) = match self.named(what).map(|k| (k, self.item(k))) {
             Some((k, Some(Item::Camera(cam)))) => {
-                let (place, root) = s.camera_place(k);
+                let (place, root) = self.camera_place(k);
                 (*cam, place.view_of(), root)
             }
             Some((k, Some(Item::List { .. }))) => {
@@ -1560,7 +1760,7 @@ pub(super) fn sgl_render(c: &mut Cpu) -> u32 {
             _ => {
                 let mut cam = camera(4.0, 1.0, 0.0);
                 cam.background = [0.5; 3];
-                (cam, Mat::ID, s.default_list)
+                (cam, Mat::ID, self.default_list)
             }
         };
         let view = View::new(&cam, &vp);
@@ -1575,24 +1775,19 @@ pub(super) fn sgl_render(c: &mut Cpu) -> u32 {
             view: &view,
             polys: Vec::new(),
         };
-        s.walk(root, &mut st, &mut fr);
+        self.walk(root, &mut st, &mut fr);
         let fog = view.fog.map(|f| f.0);
-        let polys: Vec<_> = fr
+        let polys = fr
             .polys
             .into_iter()
             .map(|(t, tr, fogged, corners)| (t, tr, fogged.then_some(fog).flatten(), corners))
             .collect();
         (polys, vp.rect, cam.background)
-    });
-    let (polys, rect, background) = polys;
-    for (texture, translucent, fog, corners) in &polys {
-        sgl::add_polygon(*texture, *translucent, *fog, true, corners);
     }
-    sgl::show(c, rect.map(|v| v as u32), background, out);
-    0
 }
 
-/// The next render starts a frame (address mode asks the game for its memory then).
+/// The next render starts a frame (address mode asks the game for its memory then; its
+/// renders are noted anew, `RENDERS`).
 static NEW_FRAME: AtomicBool = AtomicBool::new(true);
 /// The frame's memory (address, stride << 32), 0: none.
 static ADDR: AtomicU64 = AtomicU64::new(0);

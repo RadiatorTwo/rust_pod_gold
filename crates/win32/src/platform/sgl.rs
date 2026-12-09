@@ -936,14 +936,8 @@ pub fn flipped(c: &mut Cpu, pixels: u32) -> bool {
         return false;
     }
     let (w, h) = g.size;
-    let info = with(|s| s.scratch) + 4 * GR_VERTEX;
     let m = mem();
-    m.wr32(info, 20);
-    // grLfbLock(write, back buffer, 565, upper left, no pixel pipeline, info)
-    if gr(c, "grLfbLock", &[1, 1, 0, 0, 0, info]) == 0 {
-        return false;
-    }
-    let (buf, lfb_stride) = (m.rd32(info + 4), m.rd32(info + 8));
+    let mut hud = Vec::new();
     for y in 0..h {
         for x in 0..w {
             let v = m.rd16(g.p + y * g.stride + 2 * x);
@@ -955,8 +949,29 @@ pub fn flipped(c: &mut Cpu, pixels: u32) -> bool {
             } else {
                 v
             };
-            m.wr16(buf + y * lfb_stride + 2 * x, v);
+            hud.push((x, y, v));
         }
+    }
+    *HUD.lock().unwrap_or_else(|e| e.into_inner()) = hud;
+    show_with_hud(c)
+}
+
+/// The HUD of the last picture the game showed: its pixels (x, y, 565) that the game changed.
+static HUD: Mutex<Vec<(u32, u32, u16)>> = Mutex::new(Vec::new());
+
+/// The picture in Glide's back buffer shown with the last HUD over it (pictures between logic
+/// frames, `sgl_list::picture`, have the HUD of the frame before them). True: shown.
+pub(super) fn show_with_hud(c: &mut Cpu) -> bool {
+    let info = with(|s| s.scratch) + 4 * GR_VERTEX;
+    let m = mem();
+    m.wr32(info, 20);
+    // grLfbLock(write, back buffer, 565, upper left, no pixel pipeline, info)
+    if gr(c, "grLfbLock", &[1, 1, 0, 0, 0, info]) == 0 {
+        return false;
+    }
+    let (buf, lfb_stride) = (m.rd32(info + 4), m.rd32(info + 8));
+    for &(x, y, v) in HUD.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+        m.wr16(buf + y * lfb_stride + 2 * x, v);
     }
     gr(c, "grLfbUnlock", &[0, 1]);
     gr(c, "grBufferSwap", &[1]);

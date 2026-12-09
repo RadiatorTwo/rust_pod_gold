@@ -242,12 +242,23 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   (0x4895f0, the race at 90 logic frames a second), the pad hooks of pad.rs at its addresses
   (MSVC: arguments on the stack). Address mode: the picture stays at the window's size in
   Glide, the HUD the game drew into its 640x480 surface is drawn over it at the flip.
+- [x] PowerVR build, pictures between logic frames (2026-12-09): the logic at the 3dfx build's
+  rate (`frames::logic_step`), pictures while the next frame is not due. The race's frame is
+  the address mode callback (0x4a82f0, run by the first sgl_render): HUD and flip of the last
+  picture, the logic, the time step, then the transforms set (measured: no SGL call between
+  the flip and the time step). So pictures draw the last frame's renders again
+  (`sgl_list::picture`), every transform between its matrices at the last two frames
+  (by item, quaternions; a jump over 10 units or 60 degrees is not mixed), the last HUD
+  over it. Measured: ~440 pictures a second unlimited, even steps on 240 Hz. A frame's own
+  picture costs ~4.4 ms (the read-back into the game's surface alone ~1.7 ms), so at 240 Hz
+  a refresh is missed now and then
 
 ## Open
 
 - Ideas from open-pod (docs/open-pod.md): the sky to the horizon without the hard edge, lines at
   sprite edges with anti-aliasing.
-- PowerVR build: pictures between logic frames, split screen with two pads, the car reset.
+- PowerVR build: split screen with two pads, the car reset. A frame's own picture without the
+  read-back (the HUD found another way), for 240 Hz.
 
 ## Learned
 
