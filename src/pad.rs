@@ -132,8 +132,9 @@ static LAST_RACE_FRAME: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn steering(c: &mut Cpu) {
     let (car, bits, controller) = (c.r[0], c.r[2], c.r[1]);
-    let bits = steer(c, STEERING.at(), car, bits, controller);
+    let (bits, part) = steer(car, bits, controller);
     c.r[2] = bits;
+    limited(c, STEERING.at(), car + 0x484, part);
 }
 
 /// The PowerVR build's steering (0x4027b0: the car, the action bits, the joystick record's
@@ -145,26 +146,26 @@ pub fn pvr_steering(c: &mut Cpu) {
     let esp = c.r[ESP];
     let (car, bits) = (m.rd32(esp + 4), m.rd32(esp + 8));
     let controller = *PVR_CONTROLLER.lock().unwrap();
-    let bits = steer(c, PVR_STEERING, car, bits, controller);
+    let (bits, part) = steer(car, bits, controller);
     m.wr32(esp + 8, bits);
+    limited(c, PVR_STEERING, car + 0x484, part);
 }
 
-/// Runs a build's steering `f` for `car`: a pad's action bits put into `bits` (returned, and into
-/// the controller's +0x34) and its lock limited.
-fn steer(c: &mut Cpu, f: u32, car: u32, bits: u32, controller: u32) -> u32 {
+/// Before a build's steering for `car`: the action bits it must be given (a pad's put into
+/// `bits`, and into the controller's +0x34) and how much of its lock it may use. The caller
+/// hands the bits to the game's function before it runs it.
+fn steer(car: u32, bits: u32, controller: u32) -> (u32, f32) {
     *LAST_RACE_FRAME.lock().unwrap() = Some(Instant::now());
     let lock = speed_lock(car);
     let Some(d) = drive_of(car) else {
-        limited(c, f, car + 0x484, lock);
-        return bits;
+        return (bits, lock);
     };
     // the pad's action bits from our controls, not from the game's table for its buttons
     let bits = bits & !ALL_BITS | d.bits;
     if controller != 0 {
         mem().wr32(controller + 0x34, bits);
     }
-    limited(c, f, car + 0x484, d.steer * lock);
-    bits
+    (bits, d.steer * lock)
 }
 
 /// Steering limited by the speed (F10, Advanced), off by default.
