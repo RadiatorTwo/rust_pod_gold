@@ -1366,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "indeo"
-version = "0.10.0"
+version = "0.10.1"
 
 [[package]]
 name = "indexmap"
@@ -2448,7 +2448,7 @@ dependencies = [
 
 [[package]]
 name = "recomp"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -2552,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "rust_pod_gold"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "recomp",
  "win32",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "rust_pod_gold-launcher"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "launcher",
  "rust_pod_gold",
@@ -3488,7 +3488,7 @@ dependencies = [
 
 [[package]]
 name = "win32"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "ab_glyph",
  "cpal",

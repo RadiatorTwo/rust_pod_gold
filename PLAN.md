@@ -186,7 +186,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   pad Y) calls the game's own reset (0x415770: the middle of the polygon the car was last on,
   as after a fall, 0x4179e0, or on its roof, 0x415a1c), once per press. Tested by script: in a
   race at 131 km/h the key put the car on the track standing, Y too
-- [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.8.1, v0.9.0, v0.9.1, v0.10.0
+- [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.8.1, v0.9.0, v0.9.1, v0.10.0, v0.10.1
 - [x] the yellow stripes on the ground ended in the distance on flat parts (Beltane after the
   start) and came back where the track rises: they are in the ground's texture, its outer 8
   texels on both sides. The mip filter (glide.rs `sample_mip`) kept its place away from the
