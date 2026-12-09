@@ -70,7 +70,8 @@ this can be changed in F10, Controls. The menus work with the D-pad, A and B.
 - The whole track drawn far ahead (no scenery popping in, no gaps), cars always with their
   full model, car shadows always on the ground
 - Upright verticals: less of the camera's downward tilt, walls more upright
-- The sky goes on down to the horizon (the original has a hard edge and black below it)
+- The sky goes on down to the horizon (the original has a hard edge and black below it).
+  The idea comes from [open-pod], see Thanks below
 - The PowerVR version of the game (`WPODPVR.EXE` from the same CD) as a second renderer, with
   its own look. Choose it in the launcher (Display, Renderer). Not every improvement works
   there yet
@@ -115,6 +116,14 @@ Without a path it sets up and uses `game_files` (next to rust_pod_gold.exe, else
 current folder) as above. `cargo test --release` needs no game files. How it works and what
 is open: `CLAUDE.md` and `PLAN.md`.
 
+## Thanks
+
+The fix for the sky above the horizon is based on an idea from [open-pod] by wberger, a
+reimplementation of POD in Rust. It showed how the sky can go on down to the horizon and
+gave the angles and the fading for it. Our version is written new for the original game's
+code, but the idea is theirs. Thank you! What else we took from there as ideas is listed in
+`docs/open-pod.md`.
+
 ## License
 
 MIT (the code here). The game and its files belong to their owners and are not part of this
@@ -122,4 +131,5 @@ project. The launcher's font is Inter (SIL Open Font License 1.1, `launcher/asse
 `Inter-OFL.txt` in a release).
 
 [recomp_kit]: https://github.com/RadiatorTwo/recomp_kit
+[open-pod]: https://github.com/wberger/open-pod
 [releases]: https://github.com/RadiatorTwo/rust_pod_gold/releases
