@@ -121,9 +121,8 @@ pub const STICK_DIRECTIONS: [&str; 8] = [
 /// The stick direction pushed well out on any pad (to bind it), the first one found.
 pub fn pushed_stick() -> Option<u32> {
     let pads = PADS.lock().unwrap();
-    pads.iter().find_map(|e| {
-        (0..STICK_DIRECTIONS.len() as u32).find(|&d| e.pad.stick_direction(d) > 0.6)
-    })
+    pads.iter()
+        .find_map(|e| (0..STICK_DIRECTIONS.len() as u32).find(|&d| e.pad.stick_direction(d) > 0.6))
 }
 
 /// A connected pad: its state, the buttons pressed since the game last read it (a short press
@@ -891,7 +890,12 @@ fn joy_get_dev_caps(c: &mut Cpu) -> u32 {
     if super::window::on_main() {
         ensure_polled();
     }
-    let Some(name) = PADS.lock().unwrap().get(id as usize).map(|e| e.name.clone()) else {
+    let Some(name) = PADS
+        .lock()
+        .unwrap()
+        .get(id as usize)
+        .map(|e| e.name.clone())
+    else {
         return JOYERR_UNPLUGGED;
     };
     let m = mem();
@@ -932,7 +936,11 @@ fn joy_get_pos_ex(c: &mut Cpu) -> u32 {
     let held = crate::game::game().pad_buttons(id, pad.buttons);
     let (mut buttons, mut count) = (0, 0);
     for (k, &b) in JOY_BUTTONS.iter().enumerate() {
-        let on = if b == u32::MAX { pad.start } else { held & 1 << b != 0 };
+        let on = if b == u32::MAX {
+            pad.start
+        } else {
+            held & 1 << b != 0
+        };
         buttons |= (on as u32) << k;
         count += on as u32;
     }

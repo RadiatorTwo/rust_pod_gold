@@ -32,6 +32,9 @@ pub struct Row {
     pub kind: Kind,
     /// only in the game's own menu, not in the launcher
     pub run_only: bool,
+    /// only in the launcher, not in the game's menu (the game has its own place for it and
+    /// would save its own value over ours)
+    pub launcher_only: bool,
 }
 
 pub enum Kind {
@@ -65,6 +68,7 @@ impl Row {
             note,
             kind: Kind::Choice(Box::new(get), Box::new(set)),
             run_only: false,
+            launcher_only: false,
         }
     }
 
@@ -81,6 +85,7 @@ impl Row {
             note,
             kind: Kind::Bind(Box::new(text), Box::new(bind), Box::new(clear)),
             run_only: false,
+            launcher_only: false,
         }
     }
 
@@ -102,6 +107,12 @@ impl Row {
     /// Only in the game's own menu (it needs the running game).
     pub fn run_only(mut self) -> Row {
         self.run_only = true;
+        self
+    }
+
+    /// Only in the launcher (the running game keeps the setting itself).
+    pub fn launcher_only(mut self) -> Row {
+        self.launcher_only = true;
         self
     }
 
@@ -141,6 +152,7 @@ pub fn fullscreen() -> Row {
         note: "Borderless over the whole display (Alt+Enter too)",
         kind: Kind::Fullscreen,
         run_only: false,
+        launcher_only: false,
     }
 }
 
@@ -150,6 +162,7 @@ pub fn window_size() -> Row {
         note: "The window's size and what is drawn at. Auto: the window's",
         kind: Kind::WindowSize,
         run_only: false,
+        launcher_only: false,
     }
 }
 
@@ -324,6 +337,14 @@ pub struct Menu {
 
 impl Menu {
     pub fn new(pages: Vec<Page>, display: (u32, u32), fullscreen: bool) -> Menu {
+        let pages = pages
+            .into_iter()
+            .map(|mut p| {
+                p.rows.retain(|r| !r.launcher_only);
+                p
+            })
+            .filter(|p| !p.rows.is_empty())
+            .collect();
         Menu {
             pages,
             page: 0,
@@ -621,7 +642,8 @@ impl Menu {
     /// How many rows the panel shows.
     fn shown(&self) -> usize {
         let p = self.panel();
-        (((p[3] - p[1] - self.rows_top() - BOTTOM) / self.row_h()).max(1) as usize).min(self.count())
+        (((p[3] - p[1] - self.rows_top() - BOTTOM) / self.row_h()).max(1) as usize)
+            .min(self.count())
     }
 
     /// Where the marks for more rows go: above the first row shown or below the last.

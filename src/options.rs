@@ -14,6 +14,16 @@ pub fn pages() -> Vec<Page> {
         Page {
             title: "Display",
             rows: vec![
+                Row::choice(
+                    "Renderer",
+                    "The game's build: 3dfx (Glide) or PowerVR (its own look: lighting, fog, the far scenery)",
+                    || {
+                        let k = crate::POWERVR.get() as usize;
+                        (vec!["3dfx".into(), "PowerVR".into()], k)
+                    },
+                    |k| crate::POWERVR.set(k == 1),
+                )
+                .launcher_only(),
                 options::fullscreen(),
                 options::window_size(),
                 options::vsync(),

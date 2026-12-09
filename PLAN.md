@@ -236,8 +236,18 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   apart; a box is ~6.3 to 7.2 x 2.9 to 3.3 x 1.2 units). collision.rs tests every separating axis (3 + 3
   sides, 9 crossings) and pushes apart along the least overlap (F10 Advanced "Collision
   boxes"; off: the original's)
+- [x] PowerVR build (WPODPVR.EXE, launcher: Renderer): SGL (sgl.rs: SGL Direct, sgl_list.rs:
+  display lists) drawn through our Glide. The far plane only drops a mesh wholly beyond it (the
+  board's background is at infinity), so the sky and panorama show. pvr.rs: its own time step
+  (0x4895f0, the race at 90 logic frames a second), the pad hooks of pad.rs at its addresses
+  (MSVC: arguments on the stack). Address mode: the picture stays at the window's size in
+  Glide, the HUD the game drew into its 640x480 surface is drawn over it at the flip.
 
 ## Open
+
+- Ideas from open-pod (docs/open-pod.md): the sky to the horizon without the hard edge, lines at
+  sprite edges with anti-aliasing.
+- PowerVR build: pictures between logic frames, split screen with two pads, the car reset.
 
 ## Learned
 

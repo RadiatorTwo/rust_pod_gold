@@ -893,10 +893,29 @@ fn set_dibits_to_device(c: &mut Cpu) -> u32 {
 
 /// A DIB's rectangle `r` (destination x, y, w, h, source x, y, w, h) into a DirectDraw
 /// surface's device context; gives the source rows.
-fn draw_dib(dc: u32, r: [i32; 8], bits: u32, bmi: u32, usage: u32) -> u32 {
-    let Some((pixels, sw, sh, pitch, sbpp)) = super::ddraw::surface_of_dc(dc) else {
+/// The window's own DC (GetDC, GetWindowDC) draws into the primary surface, shown soon after
+/// (a video drawn with DrawDibDraw into the window while DirectDraw has the screen).
+pub(super) fn draw_dib(dc: u32, r: [i32; 8], bits: u32, bmi: u32, usage: u32) -> u32 {
+    let window = dc == SCREEN_DC;
+    let target = if window { super::ddraw::primary() } else { Some(dc) };
+    let Some((pixels, sw, sh, pitch, sbpp)) = target.and_then(super::ddraw::surface_of_dc) else {
         return r[7].unsigned_abs();
     };
+    let rows = draw_dib_into((pixels, sw, sh, pitch, sbpp), dc, r, bits, bmi, usage);
+    if window {
+        super::ddraw::primary_changed();
+    }
+    rows
+}
+
+fn draw_dib_into(
+    (pixels, sw, sh, pitch, sbpp): (u32, u32, u32, u32, u32),
+    dc: u32,
+    r: [i32; 8],
+    bits: u32,
+    bmi: u32,
+    usage: u32,
+) -> u32 {
     let m = mem();
     let (head, w, h, bpp) = (
         m.rd32(bmi),

@@ -227,6 +227,7 @@ impl App {
         let image = PathBuf::from(self.settings.image.trim());
         let program = self.program();
         let exe = self.exe.clone();
+        let game = self.l.game;
         std::thread::spawn(move || {
             let send = |m: Msg| {
                 let _ = tx.send(m);
@@ -250,6 +251,22 @@ impl App {
                         send(Msg::Installed(exe.clone()));
                         exe
                     }
+                };
+                // the build the settings choose (`Game::chosen_exe`): from the CD image when
+                // the game was set up without it
+                let chosen = game.chosen_exe(&exe);
+                let exe = if chosen == exe {
+                    exe
+                } else {
+                    if !chosen.is_file() && !image.as_os_str().is_empty() {
+                        send(Msg::Progress("Copying the chosen build from the CD image...".into()));
+                        win32::setup::add_optional(&image, &exe)?;
+                    }
+                    win32::setup::check(&chosen).map_err(|e| {
+                        format!("The chosen build cannot run: {e}
+Choose an image of the game's CD, or another renderer.")
+                    })?;
+                    chosen
                 };
                 if play {
                     if !program.is_file() {

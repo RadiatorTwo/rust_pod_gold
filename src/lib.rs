@@ -13,6 +13,7 @@ mod mixer;
 mod options;
 mod pad;
 mod pictures;
+mod pvr;
 mod shadow;
 mod subpixel;
 mod texel;
@@ -26,12 +27,31 @@ use win32::{Game, Identity};
 
 /// The versions of the game's EXE this port knows; the first is the reference version: every
 /// address in this crate (hooks, symbols.txt) is one of its addresses (`Us(0x...)`).
-static VERSIONS: [Version; 1] = [Version {
-    // WPOD3DFX.EXE of POD Gold (Glide, no MMX), 1997-10-25, 1194496 bytes
-    sha256: "031f003e3682f1204fed702d0bad9bf797cf5777c7aae84566dfbda78afccbe7",
-    name: "Gold",
-    map: None,
-}];
+static VERSIONS: [Version; 2] = [
+    Version {
+        // WPOD3DFX.EXE of POD Gold (Glide, no MMX), 1997-10-25, 1194496 bytes
+        sha256: "031f003e3682f1204fed702d0bad9bf797cf5777c7aae84566dfbda78afccbe7",
+        name: "Gold",
+        map: None,
+    },
+    Version {
+        // WPODPVR.EXE of POD Gold (PowerVR SGL), 1997-10-29, 970752 bytes: another compiler
+        // (MSVC, the 3dfx build is Watcom), so no address map: its hooks are its own (`pvr`)
+        sha256: "bdf226dbf158a50ace2dacf3e0f204ba4de8aa785cbb8d8fc20af3feea472967",
+        name: "PowerVR",
+        map: None,
+    },
+];
+
+/// The renderer chosen in the launcher: the PowerVR build (WPODPVR.EXE, drawn by sgl.dll's
+/// display lists) instead of the 3dfx one (WPOD3DFX.EXE, Glide).
+pub static POWERVR: win32::platform::setting::Setting =
+    win32::platform::setting::Setting::new("PowerVR", "POWERVR", false);
+
+/// The PowerVR build runs (WPODPVR.EXE): none of the 3dfx build's addresses apply.
+pub fn pvr() -> bool {
+    recomp::ver::selected() == Some("PowerVR")
+}
 
 static ID: Identity = Identity {
     title: "POD Gold",
@@ -56,6 +76,9 @@ static ID: Identity = Identity {
     // everything the game opens (Binary: tracks, cars, sounds, videos; Records: best times).
     // The other EXEs, DirectX, the installer and the drivers on the CD are not needed.
     required: &["DATA"],
+    // the PowerVR build (sgl.dll's display lists, `win32::platform::sgl_list`), chosen in the
+    // launcher (`renderer`)
+    optional: &["WPODPVR.EXE"],
     // other files kept in the game folder (saves, the game's own settings)
     game_files: &[],
     // a file in the CD's video folder, if the game has videos there
@@ -76,6 +99,13 @@ impl Game for MyGame {
         &ID
     }
 
+    fn chosen_exe(&self, exe: &std::path::Path) -> std::path::PathBuf {
+        match POWERVR.get() {
+            true => exe.with_file_name("WPODPVR.EXE"),
+            false => exe.to_path_buf(),
+        }
+    }
+
     fn functions(&self, img: &recomp::image::Image) -> Vec<(u32, u32, String)> {
         // a Ghidra export, when there is one (only function boundaries: fine to commit):
         // recomp::image::load_functions(include_str!("../data/functions.json"))
@@ -85,6 +115,9 @@ impl Game for MyGame {
 
     fn smc(&self) -> SmcSpec {
         // self-modifying code beyond `mov [code], x` (see `rtools smc`)
+        if pvr() {
+            return SmcSpec::default();
+        }
         SmcSpec {
             imm_fields: view::imm_fields(),
             ..SmcSpec::default()
@@ -92,10 +125,16 @@ impl Game for MyGame {
     }
 
     fn code_patches(&self) -> Vec<(u32, &'static [u8], &'static [u8])> {
+        if pvr() {
+            return Vec::new();
+        }
         view::code_patches()
     }
 
     fn hooks(&self) -> Vec<(u32, recomp::rt::Hook)> {
+        if pvr() {
+            return pvr::hooks();
+        }
         hooks::all()
     }
 
@@ -147,12 +186,38 @@ impl Game for MyGame {
     }
 
     fn glide(&self) -> Option<&'static dyn win32::GlideExt> {
+        if pvr() {
+            return None;
+        }
         Some(&PACING)
     }
 
     fn on_start(&self) {
-        recomp::image::set_symbols(include_str!("../data/symbols.txt"));
+        if !pvr() {
+            recomp::image::set_symbols(include_str!("../data/symbols.txt"));
+        }
         write_ubi_ini();
+        if pvr() {
+            write_sglhw_ini();
+        }
+    }
+}
+
+/// The PowerVR driver's settings (Windows' folder, sglhw.ini), which the PowerVR build reads:
+/// the board's tile size, [Default] SW_XRegionSize and SW_YRegionSize. Without them it divided
+/// by 0 when a race started (0x49db22). 32 x 32: the board's 32 cells a row, the driver's own
+/// handling of 32 (`Source/win32/hwdevice.c` of the published SGL).
+fn write_sglhw_ini() {
+    let path = win32::platform::host_path(r"C:\WINDOWS\sglhw.ini");
+    if path.exists() {
+        return;
+    }
+    let text = "[Default]
+SW_XRegionSize=32
+SW_YRegionSize=32
+";
+    if let Err(e) = std::fs::write(&path, text) {
+        eprintln!("warn: {}: {e}", path.display());
     }
 }
 

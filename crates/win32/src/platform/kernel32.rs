@@ -1318,7 +1318,10 @@ fn signalled(g: &mut Objects, h: u32, take: bool) -> bool {
         // thread that releases and at once takes again kept it: POD's game thread its render
         // lock, the sound thread then waited up to 90 ms for it and the sound had gaps.)
         Some(Obj::Semaphore { count, waiting, .. }) => {
-            let ahead = waiting.iter().position(|&t| t == me).unwrap_or(waiting.len());
+            let ahead = waiting
+                .iter()
+                .position(|&t| t == me)
+                .unwrap_or(waiting.len());
             let s = *count as usize > ahead;
             if s && take {
                 *count -= 1;
@@ -2487,6 +2490,11 @@ fn load_library(c: &mut Cpu) -> u32 {
     if name.eq_ignore_ascii_case("glide2x.dll") {
         return super::glide::MODULE;
     }
+    // PowerVR's sgl.dll (`sgl.rs`): a PC with both boards, as many had; the game's own menu
+    // chooses (Ultim@te Race)
+    if name.eq_ignore_ascii_case("sgl.dll") {
+        return super::sgl::MODULE;
+    }
     // a game DLL: its DllMain runs now if it has not yet
     if let Some(m) = module::module(&name) {
         module::attach(c, m);
@@ -2508,6 +2516,9 @@ fn get_proc_address(c: &mut Cpu) -> u32 {
     };
     if h == super::glide::MODULE {
         return super::glide::proc_address(&name);
+    }
+    if h == super::sgl::MODULE {
+        return super::sgl::proc_address(&name);
     }
     let a = match module::module_at(h) {
         Some(m) => m.export(&name),

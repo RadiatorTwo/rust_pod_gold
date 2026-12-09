@@ -924,7 +924,8 @@ impl<'a, 'f> Lifter<'a, 'f> {
         self.live = live;
         self.joins = joins;
         // the call's next instruction is reached from the inlined `ret`s (the cache is empty)
-        self.b.set_srcloc(cranelift_codegen::ir::SourceLoc::new(i.ip32()));
+        self.b
+            .set_srcloc(cranelift_codegen::ir::SourceLoc::new(i.ip32()));
         self.inlines.insert(t, inl);
     }
 

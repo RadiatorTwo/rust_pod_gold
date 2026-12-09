@@ -39,6 +39,9 @@ pub struct Identity {
     pub folder: &'static str,
     /// files and folders next to the EXE the game cannot run without: "febmp.bin", "missions"
     pub required: &'static [&'static str],
+    /// other files beside the EXE on the CD, copied when they are there (POD: the PowerVR
+    /// build's EXE, `Game::chosen_exe`)
+    pub optional: &'static [&'static str],
     /// other files of the game folder (saves, the game's settings): "save.cfg"; `setup` moves
     /// them along when it finds the game somewhere else (it never deletes anything)
     pub game_files: &'static [&'static str],
@@ -67,6 +70,12 @@ pub enum PadStart {
 /// runs (`recomp::ver::Us::at`).
 pub trait Game: Sync {
     fn identity(&self) -> &'static Identity;
+
+    /// The EXE to run for the set-up game whose EXE is `exe` (`Identity::exe`): another build
+    /// beside it (`Identity::optional`) when the settings choose one. Default: `exe`.
+    fn chosen_exe(&self, exe: &std::path::Path) -> std::path::PathBuf {
+        exe.to_path_buf()
+    }
 
     /// The game's functions: (start, end, name), sorted. Default: none (the caller must give
     /// a Ghidra export or run `recomp::discover::find_functions`).

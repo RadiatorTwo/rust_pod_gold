@@ -51,11 +51,21 @@ pub fn of_exe<'a>(versions: &'a [Version], data: &[u8]) -> Option<&'a Version> {
     known(versions, &sha256(data))
 }
 
+/// The name of the version that runs (`select`).
+static SELECTED: OnceLock<String> = OnceLock::new();
+
+/// The name of the version that runs, once it is chosen (`select`): a game with builds of its
+/// own for other hardware (POD's renderers) takes its hooks by it.
+pub fn selected() -> Option<&'static str> {
+    SELECTED.get().map(String::as_str)
+}
+
 /// Run this version (before anything asks `at`; the first choice stays).
 pub fn select(v: &Version) {
     if MAP.get().is_some() {
         return;
     }
+    let _ = SELECTED.set(v.name.to_string());
     let (mut runs, mut gone) = (Vec::new(), Vec::new());
     for l in v
         .map

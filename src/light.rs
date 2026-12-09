@@ -94,7 +94,11 @@ pub fn light_sum(c: &mut Cpu) {
         return;
     }
     let p = [0, 4, 8].map(|o| m.rd32(point + o) as i32);
-    let k = (rd_f64(K_SCALE.at()), rd_f64(K_NEAR.at()), rd_f64(K_ROUND.at()));
+    let k = (
+        rd_f64(K_SCALE.at()),
+        rd_f64(K_NEAR.at()),
+        rd_f64(K_ROUND.at()),
+    );
     let start = m.rd32(sum);
     let mut total = start;
     let mut last = c.r[EBX];

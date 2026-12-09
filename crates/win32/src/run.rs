@@ -83,7 +83,11 @@ fn start() -> u32 {
     splash::status("Looking for the game...");
     let found = match std::env::args().nth(1) {
         Some(p) => setup::check(Path::new(&p)).map(|_| PathBuf::from(p)),
-        None => setup::game_exe(&setup::root()),
+        None => setup::game_exe(&setup::root()).map(|exe| {
+            // the build the settings choose, when it is there and known
+            let chosen = g.chosen_exe(&exe);
+            if chosen != exe && setup::check(&chosen).is_ok() { chosen } else { exe }
+        }),
     };
     let exe = match found {
         Ok(e) => e,
@@ -96,6 +100,7 @@ fn start() -> u32 {
     if let Some(root) = exe.parent().and_then(Path::parent) {
         setup::music(root, None);
     }
+    eprintln!("game: {}", exe.display());
     let mut img = Image::load(&exe).unwrap_or_else(|e| panic!("{}: {e}", exe.display()));
     // the addresses the game knows are its reference version's: where they are in this one
     if let Some(v) = recomp::ver::of_exe(id.versions, &img.data) {
@@ -119,8 +124,18 @@ fn start() -> u32 {
     let prog = Program::build(&mut code, &ranges);
     let smc = Smc::find(&prog, &mut code, &g.smc());
     let found = t.elapsed().as_millis();
-    // the machine code is kept beside the EXE, for this program and this EXE
-    let cache = exe.with_file_name(setup::COMPILED);
+    // the machine code is kept beside the EXE, for this program and this EXE; another build
+    // of the game beside it (`Game::chosen_exe`) keeps its own
+    let main = exe
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(id.exe));
+    let cache = match exe.file_stem() {
+        Some(stem) if !main => exe.with_file_name(format!(
+            "compiled_{}.bin",
+            stem.to_string_lossy().to_lowercase()
+        )),
+        _ => exe.with_file_name(setup::COMPILED),
+    };
     let key = cache_key(&all);
     let compiled = compile_cached(
         &prog,

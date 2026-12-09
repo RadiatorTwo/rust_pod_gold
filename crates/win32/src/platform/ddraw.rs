@@ -10,6 +10,7 @@ use super::user32::{DESKTOP_H, DESKTOP_W};
 use super::{Import, alloc, arg, com_new, free, guest_call, log, mem, new_cstr};
 use recomp::rt::Cpu;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -458,10 +459,16 @@ fn dd_get_display_mode(c: &mut Cpu) -> u32 {
     OK
 }
 
+/// The window that has the screen (DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), 0: none.
+static FULLSCREEN_WINDOW: AtomicU32 = AtomicU32::new(0);
+
 fn dd_set_cooperative_level(c: &mut Cpu) -> u32 {
+    let (hwnd, flags) = (arg(c, 1), arg(c, 2));
     if trace() {
-        log!("SetCooperativeLevel({:#x}, {:#x})", arg(c, 1), arg(c, 2));
+        log!("SetCooperativeLevel({hwnd:#x}, {flags:#x})");
     }
+    let fullscreen = flags & 0x11 == 0x11;
+    FULLSCREEN_WINDOW.store(if fullscreen { hwnd } else { 0 }, Ordering::Relaxed);
     OK
 }
 
@@ -470,6 +477,12 @@ fn set_mode(w: u32, h: u32, bpp: u32) -> u32 {
         log!("SetDisplayMode {w}x{h}x{bpp}");
     }
     dd().mode = Some((w, h, bpp));
+    // DirectDraw makes the window that has the screen cover it: a game made it 1x1 and takes
+    // its size for where it draws (POD's PowerVR build: its videos, with DrawDibDraw)
+    let hwnd = FULLSCREEN_WINDOW.load(Ordering::Relaxed);
+    if hwnd != 0 {
+        super::user32::set_window_rect(hwnd, [0, 0, w as i32, h as i32]);
+    }
     OK
 }
 
@@ -805,17 +818,23 @@ fn s_blt_fast(c: &mut Cpu) -> u32 {
 
 fn s_flip(c: &mut Cpu) -> u32 {
     let this = arg(c, 0);
-    let mut d = dd();
+    let d = dd();
     let Some(back) = d.surfaces.get(&this).map(|s| s.back).filter(|&b| b != 0) else {
         return DDERR_INVALIDPARAMS;
     };
+    let b = d.surfaces[&back].pixels;
+    drop(d);
+    // a PowerVR picture rendered into the back buffer: shown at the window's size by Glide
+    let by_glide = super::sgl::flipped(c, b);
+    let mut d = dd();
     // the front surface shows what the back buffer held, and the back buffer gets the old front
     let a = d.surfaces[&this].pixels;
-    let b = d.surfaces[&back].pixels;
     d.surfaces.get_mut(&this).unwrap().pixels = b;
     d.surfaces.get_mut(&back).unwrap().pixels = a;
     shown();
-    present(&d);
+    if !by_glide {
+        present(&d);
+    }
     OK
 }
 
@@ -975,6 +994,17 @@ fn s_release_dc(c: &mut Cpu) -> u32 {
         changed(&d);
     }
     OK
+}
+
+/// The primary surface, when there is one (its handle, as `surface_of_dc` takes it).
+pub fn primary() -> Option<u32> {
+    let d = dd();
+    (d.primary != 0).then_some(d.primary)
+}
+
+/// The primary surface was drawn into from outside DirectDraw (GDI): shown soon.
+pub fn primary_changed() {
+    changed(&dd());
 }
 
 /// The pixels of the surface behind a device context from GetDC: (address, width, height,

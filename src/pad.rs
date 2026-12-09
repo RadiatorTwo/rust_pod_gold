@@ -15,11 +15,15 @@
 //! In the menus (they work with the keyboard) the D-pad or the left stick are the arrow keys,
 //! A is Enter, B Escape and Start Enter; in a race Start pauses (Escape). The joystick's axes
 //! are always at rest: the game's lists move with its Y (the triggers moved the selection).
+//!
+//! The PowerVR build (`crate::pvr`) has the same functions, compiled by MSVC: arguments on the
+//! stack, the joystick records 3 bytes longer before the pedals (the kind a dword). Its hooks
+//! are the `pvr_` ones; its split screen and the car reset are not done yet.
 
 use crate::controls::{
     ACCELERATE, ACTIONS, ALL_BITS, BRAKE, LEFT_ACTION, RESET, RIGHT_ACTION, dead_zone,
 };
-use recomp::rt::{Cpu, call_original};
+use recomp::rt::{Cpu, ESP, call_original};
 use recomp::ver::Us;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -100,14 +104,14 @@ fn drive_of(car: u32) -> Option<Drive> {
 
 /// Run the game's function `f` for a car with its limit at `field` scaled by `part` (0...1;
 /// at 0 the action is not held and the limit not needed).
-fn limited(c: &mut Cpu, f: Us, field: u32, part: f32) {
+fn limited(c: &mut Cpu, f: u32, field: u32, part: f32) {
     let m = mem();
     let full = m.rd32(field) as i32;
     let scaled = part > 0.0 && part < 1.0;
     if scaled {
         m.wr32(field, ((full as f32 * part) as i32).max(1) as u32);
     }
-    call_original(c, f.at());
+    call_original(c, f);
     if scaled {
         m.wr32(field, full as u32);
     }
@@ -127,17 +131,40 @@ pub const STEERING: Us = Us(0x415f98);
 static LAST_RACE_FRAME: Mutex<Option<Instant>> = Mutex::new(None);
 
 pub fn steering(c: &mut Cpu) {
+    let (car, bits, controller) = (c.r[0], c.r[2], c.r[1]);
+    let bits = steer(c, STEERING.at(), car, bits, controller);
+    c.r[2] = bits;
+}
+
+/// The PowerVR build's steering (0x4027b0: the car, the action bits, the joystick record's
+/// number on the stack), called by its player controls (0x402800) after it stored the bits.
+pub const PVR_STEERING: u32 = 0x4027b0;
+
+pub fn pvr_steering(c: &mut Cpu) {
+    let m = mem();
+    let esp = c.r[ESP];
+    let (car, bits) = (m.rd32(esp + 4), m.rd32(esp + 8));
+    let controller = *PVR_CONTROLLER.lock().unwrap();
+    let bits = steer(c, PVR_STEERING, car, bits, controller);
+    m.wr32(esp + 8, bits);
+}
+
+/// Runs a build's steering `f` for `car`: a pad's action bits put into `bits` (returned, and into
+/// the controller's +0x34) and its lock limited.
+fn steer(c: &mut Cpu, f: u32, car: u32, bits: u32, controller: u32) -> u32 {
     *LAST_RACE_FRAME.lock().unwrap() = Some(Instant::now());
-    let car = c.r[0];
     let lock = speed_lock(car);
     let Some(d) = drive_of(car) else {
-        return limited(c, STEERING, car + 0x484, lock);
+        limited(c, f, car + 0x484, lock);
+        return bits;
     };
     // the pad's action bits from our controls, not from the game's table for its buttons
-    let bits = c.r[2] & !ALL_BITS | d.bits;
-    c.r[2] = bits;
-    mem().wr32(c.r[1] + 0x34, bits);
-    limited(c, STEERING, car + 0x484, d.steer * lock);
+    let bits = bits & !ALL_BITS | d.bits;
+    if controller != 0 {
+        mem().wr32(controller + 0x34, bits);
+    }
+    limited(c, f, car + 0x484, d.steer * lock);
+    bits
 }
 
 /// Steering limited by the speed (F10, Advanced), off by default.
@@ -164,9 +191,22 @@ fn speed_lock(car: u32) -> f32 {
 pub const GAS: Us = Us(0x418068);
 
 pub fn gas(c: &mut Cpu) {
-    match drive_of(c.r[0]) {
-        Some(d) => limited(c, GAS, d.car + 0x514, d.gas),
-        None => call_original(c, GAS.at()),
+    pedal_call(c, GAS.at(), c.r[0], 0x514, |d| d.gas);
+}
+
+/// The PowerVR build's gas (0x4045b0: the car, the joystick record's number, the bits).
+pub const PVR_GAS: u32 = 0x4045b0;
+
+pub fn pvr_gas(c: &mut Cpu) {
+    let car = mem().rd32(c.r[ESP] + 4);
+    pedal_call(c, PVR_GAS, car, 0x514, |d| d.gas);
+}
+
+/// Runs a build's pedal `f` for `car`, a pad's limit at `field` scaled by how far it is pressed.
+fn pedal_call(c: &mut Cpu, f: u32, car: u32, field: u32, part: fn(&Drive) -> f32) {
+    match drive_of(car) {
+        Some(d) => limited(c, f, car + field, part(&d)),
+        None => call_original(c, f),
     }
 }
 
@@ -175,10 +215,16 @@ pub fn gas(c: &mut Cpu) {
 pub const BRAKES: Us = Us(0x418a24);
 
 pub fn brakes(c: &mut Cpu) {
-    match drive_of(c.r[0]) {
-        Some(d) => limited(c, BRAKES, d.car + 0x548, d.brake),
-        None => call_original(c, BRAKES.at()),
-    }
+    pedal_call(c, BRAKES.at(), c.r[0], 0x548, |d| d.brake);
+}
+
+/// The PowerVR build's brakes (0x404d00: the car, a record, the joystick record's number, the
+/// bits).
+pub const PVR_BRAKES: u32 = 0x404d00;
+
+pub fn pvr_brakes(c: &mut Cpu) {
+    let car = mem().rd32(c.r[ESP] + 4);
+    pedal_call(c, PVR_BRAKES, car, 0x548, |d| d.brake);
 }
 
 /// The joysticks' records: 0x34 bytes each from 0x655fec, joystick n's state read into the
@@ -195,11 +241,53 @@ const CARS: Us = Us(0x669440);
 pub const PLAYER_CONTROLS: Us = Us(0x415fe4);
 
 pub fn player_controls(c: &mut Cpu) {
-    let m = mem();
     let controller = c.r[0];
-    let player = controller.wrapping_sub(CARS.at()) / 0xb0;
-    let pads = (0..2).filter(|&n| dinput::player_pad(n).is_some()).count() as u32;
     let split = crate::frames::views() == 2;
+    controls(c, controller, CARS.at(), JOYSTICKS.at(), &KINDS_3DFX, split);
+    call_original(c, PLAYER_CONTROLS.at());
+}
+
+/// Where a joystick record holds its kind (and how long it is) and its pedals from the axes.
+struct Kinds {
+    kind: u32,
+    kind_dword: bool,
+    pedals: u32,
+}
+
+const KINDS_3DFX: Kinds = Kinds {
+    kind: 0x2c,
+    kind_dword: false,
+    pedals: 0x30,
+};
+const KINDS_PVR: Kinds = Kinds {
+    kind: 0x2c,
+    kind_dword: true,
+    pedals: 0x33,
+};
+
+/// The PowerVR build's player controls (0x402800: the controller on the stack), its cars'
+/// controllers from 0x7fc7b0 (0xb0 each), its joystick records from 0x7fdd48 (0x34 each).
+pub const PVR_PLAYER_CONTROLS: u32 = 0x402800;
+const PVR_CARS: u32 = 0x7fc7b0;
+const PVR_JOYSTICKS: u32 = 0x7fdd48;
+
+/// The controller whose controls run (for the PowerVR build's steering, which is not given it).
+static PVR_CONTROLLER: Mutex<u32> = Mutex::new(0);
+
+pub fn pvr_player_controls(c: &mut Cpu) {
+    let controller = mem().rd32(c.r[ESP] + 4);
+    *PVR_CONTROLLER.lock().unwrap() = controller;
+    controls(c, controller, PVR_CARS, PVR_JOYSTICKS, &KINDS_PVR, false);
+    call_original(c, PVR_PLAYER_CONTROLS);
+    *PVR_CONTROLLER.lock().unwrap() = 0;
+}
+
+/// Before a player's controls: which pad drives (`DRIVES`), the joystick record set to the
+/// keyboard's, the car reset.
+fn controls(c: &mut Cpu, controller: u32, cars: u32, joysticks: u32, k: &Kinds, split: bool) {
+    let m = mem();
+    let player = controller.wrapping_sub(cars) / 0xb0;
+    let pads = (0..2).filter(|&n| dinput::player_pad(n).is_some()).count() as u32;
     // the pad the player drives with, None: the keyboard
     let pad = match (split, player, pads) {
         (false, _, _) => pad_in_hand().then_some(0),
@@ -215,10 +303,14 @@ pub fn player_controls(c: &mut Cpu) {
         None if split => 1 - player.min(1),
         None => m.rd32(controller + 0x40),
     };
-    let j = JOYSTICKS.at() + 0x34 * n;
+    let j = joysticks + 0x34 * n;
     m.wr32(controller + 0x40, n);
-    m.wr8(j + 0x2c, KEYBOARD);
-    m.wr8(j + 0x30, 0);
+    if k.kind_dword {
+        m.wr32(j + k.kind, KEYBOARD as u32);
+    } else {
+        m.wr8(j + k.kind, KEYBOARD);
+    }
+    m.wr8(j + k.pedals, 0);
     let drive = pad
         .and_then(dinput::player_pad)
         .map(|p| Drive::of(m.rd32(controller), &p));
@@ -230,14 +322,15 @@ pub fn player_controls(c: &mut Cpu) {
         None => RESET.on_keyboard(),
     };
     if let Some(held) = RESET_HELD.get(player as usize) {
-        // once per press
+        // once per press (not in the PowerVR build: its reset is not known yet)
         if reset && !held.swap(true, Ordering::Relaxed) {
-            reset_car(c, m.rd32(controller));
+            if !k.kind_dword {
+                reset_car(c, m.rd32(controller));
+            }
         } else if !reset {
             held.store(false, Ordering::Relaxed);
         }
     }
-    call_original(c, PLAYER_CONTROLS.at());
 }
 
 /// The reset's control held in the last frame, per player.

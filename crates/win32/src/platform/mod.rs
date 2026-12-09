@@ -36,6 +36,8 @@ pub mod record;
 pub mod sample;
 pub mod savestate;
 pub mod setting;
+pub mod sgl;
+pub mod sgl_list;
 pub mod stats;
 pub mod text;
 pub mod tween;
@@ -421,6 +423,7 @@ fn thunk_add(name: String, nargs: i32, f: Option<ImpFn>) -> u32 {
     assert!((t.len() as u32) < THUNK_N, "out of thunks");
     let quick = name
         .strip_prefix("glide2x!")
+        .or_else(|| name.strip_prefix("sgl!"))
         .is_some_and(|n| !SLOW_GLIDE.contains(&n));
     t.push(Thunk {
         name,
@@ -432,10 +435,14 @@ fn thunk_add(name: String, nargs: i32, f: Option<ImpFn>) -> u32 {
     THUNK_LO + 4 * (t.len() as u32 - 1)
 }
 
-/// Glide functions that may wait (the swap's pace, the window) or make the window: the turn is
+/// Glide (and SGL) functions that may wait (the swap's pace, the window) or make the window: the turn is
 /// given up during them.
 const SLOW_GLIDE: &[&str] = &[
     "grBufferSwap",
+    "sgltri_render",
+    "sgl_render",
+    "sgl_create_screen_device",
+    "sgl_delete_device",
     "grSstWinOpen",
     "grSstWinClose",
     "grGlideInit",
@@ -1289,6 +1296,11 @@ fn bind_imports(img: &Image, missing: &mut Vec<String>) {
         if i.dll.eq_ignore_ascii_case("glide2x.dll") {
             // imported by its decorated names (_grBufferSwap@4)
             m.wr32(i.iat, glide::proc_address(&i.name));
+            continue;
+        }
+        if i.dll.eq_ignore_ascii_case("sgl.dll") {
+            // imported directly (POD's PowerVR build), not only through GetProcAddress
+            m.wr32(i.iat, sgl::proc_address(&i.name));
             continue;
         }
         let a = match module::module(&i.dll) {

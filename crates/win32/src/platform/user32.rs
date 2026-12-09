@@ -108,6 +108,13 @@ pub fn main_window() -> u32 {
     st().main
 }
 
+/// A window's rectangle on the desktop set (DirectDraw's fullscreen window covers the mode).
+pub fn set_window_rect(h: u32, r: [i32; 4]) {
+    if let Some(w) = st().wins.get_mut(&h) {
+        w.rect = r;
+    }
+}
+
 /// The main window's client rectangle on the desktop.
 pub fn main_rect() -> [i32; 4] {
     let s = st();
@@ -1775,6 +1782,12 @@ pub const IMPORTS: &[Import] = &[
     ("GetClientRect", 2, get_client_rect),
     ("GetWindowLongA", 2, get_window_long),
     ("SetWindowLongA", 3, set_window_long),
+    // the window class's cursor or icon (POD's PowerVR build): ours keeps its own
+    ("SetClassLongA", 3, |_| 0),
+    // minimise the window (POD's PowerVR build, at its end)
+    ("CloseWindow", 1, |_| 1),
+    // a synthesised mouse move or click (POD's PowerVR build hides the cursor so): ignored
+    ("mouse_event", 5, |_| 0),
     ("SetWindowTextA", 2, set_window_text),
     ("AdjustWindowRect", 3, adjust_window_rect),
     ("AdjustWindowRectEx", 4, adjust_window_rect),

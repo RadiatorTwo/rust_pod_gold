@@ -32,6 +32,7 @@ fn kept() -> Vec<&'static str> {
     let i = id();
     let mut v = vec![i.exe, "registry.txt", COMPILED, SAVESTATE];
     v.extend(i.required);
+    v.extend(i.optional);
     v.extend(i.game_files);
     v
 }
@@ -408,7 +409,39 @@ fn files_from_image(
         }
     }
     iso.progress = None;
+    optional_from(iso, dir, game).map_err(fail)?;
     std::fs::write(game.join(exe_name), &bytes).map_err(fail)
+}
+
+/// `Identity::optional`'s files on the image beside the EXE (`dir`) that `game` lacks.
+fn optional_from(iso: &mut Iso, dir: &crate::iso::Entry, game: &Path) -> std::io::Result<()> {
+    for &name in id().optional {
+        if named(game, name).is_some() {
+            continue;
+        }
+        if let Some(e) = iso.get(dir, name).filter(|e| !e.dir) {
+            let part = game.join(format!("{name}.part"));
+            let mut out = std::io::BufWriter::new(std::fs::File::create(&part)?);
+            iso.read(&e, &mut out)?;
+            drop(out);
+            std::fs::rename(&part, game.join(name))?;
+        }
+    }
+    Ok(())
+}
+
+/// A game set up before it kept `Identity::optional`'s files: those the CD image has beside
+/// the EXE copied into the game folder of `exe`.
+pub fn add_optional(image: &Path, exe: &Path) -> Result<(), String> {
+    let fail = |e: std::io::Error| format!("Cannot read the CD image {}: {e}", image.display());
+    let mut iso = Iso::open(&data_track(image))
+        .ok_or_else(|| format!("{} is not a CD image", image.display()))?;
+    let top = iso.root();
+    let game = exe.parent().unwrap_or(Path::new("."));
+    let Some((dir, _)) = iso_find_all(&mut iso, &top, id().exe, 6).into_iter().next() else {
+        return Err(format!("{} holds no {}", image.display(), id().exe));
+    };
+    optional_from(&mut iso, &dir, game).map_err(fail)
 }
 
 /// Install the game into `game` from InstallShield cabinets, as the CD's setup would: every

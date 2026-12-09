@@ -220,10 +220,43 @@ fn direct_play_lobby_create(c: &mut Cpu) -> u32 {
     0x8877_0000 | 1000
 }
 
+/// DrawDibDraw(hdd, dc, x, y, w, h, BITMAPINFOHEADER*, bits, source x, y, w, h, flags): a
+/// DIB (a video frame) as StretchDIBits draws it. Bits NULL: they follow the header and its
+/// colours (a packed DIB); a width or height of -1: the source's, or the destination's.
+fn draw_dib_draw(c: &mut Cpu) -> u32 {
+    let m = mem();
+    let (dc, bmi, mut bits) = (arg(c, 1), arg(c, 6), arg(c, 7));
+    if bmi == 0 {
+        return 0;
+    }
+    let (w, h) = (m.rd32(bmi + 4) as i32, (m.rd32(bmi + 8) as i32).abs());
+    if bits == 0 {
+        let bpp = m.rd16(bmi + 14) as u32;
+        let colours = match m.rd32(bmi + 32) {
+            0 if bpp <= 8 => 1 << bpp,
+            // BI_BITFIELDS: three masks
+            0 if m.rd32(bmi + 16) == 3 => 3,
+            n => n,
+        };
+        bits = bmi + m.rd32(bmi) + 4 * colours;
+    }
+    let a = |k: u32| arg(c, k) as i32;
+    let (ws, hs) = (
+        if a(10) < 0 { w } else { a(10) },
+        if a(11) < 0 { h } else { a(11) },
+    );
+    let (wd, hd) = (
+        if a(4) < 0 { ws } else { a(4) },
+        if a(5) < 0 { hs } else { a(5) },
+    );
+    super::gdi32::draw_dib(dc, [a(2), a(3), wd, hd, a(8), a(9), ws, hs], bits, bmi, 0);
+    1
+}
+
 pub const IMPORTS: &[Import] = &[
     ("DrawDibOpen", 0, draw_dib_open),
     ("DrawDibClose", 1, ret1),
-    ("DrawDibDraw", 13, ret1),
+    ("DrawDibDraw", 13, draw_dib_draw),
     // MCIWndCreateA(parent, instance, style, file): no MCI window (null)
     ("MCIWndCreateA", -1, ret0),
     ("mixerGetID", 3, mixer_get_id),
