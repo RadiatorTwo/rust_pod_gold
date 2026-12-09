@@ -12,8 +12,8 @@ and constants, not code.
   texture turns into its average colour (so nothing streaks), and it fades to black over about
   2° (sin 0.035) where the original stops. On tracks whose sky is white by 10.5° behind a
   panorama (the haze of POMPEII and VEITLAND) the sky goes on to the horizon. The tint stops
-  growing at 10.5°. The panorama's top and bottom fade over 6 rows. For us: an option, in
-  glide.rs or a hook on the sky code (0x48d774..).
+  growing at 10.5°. The panorama's top and bottom fade over 6 rows. Done here (src/sky.rs,
+  "Sky to the horizon"), the panorama's fading not yet.
 - **Lines at sprite edges with anti-aliasing** (their 1.2.0). Letters, pictures and the lens
   flare's sprites took the texels next to them: thin lines beside letters, square outlines around
   the flare. Check whether our MSAA with bilinear filtering does the same.

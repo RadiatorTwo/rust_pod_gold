@@ -43,7 +43,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::mixer::SOUND_OPEN, crate::mixer::sound_open),
         (crate::mixer::CPU_KIND, crate::mixer::cpu_kind),
         (crate::mixer::SET_EFFECT_MODE, crate::mixer::set_effect_mode),
-        (crate::upright::SKY, crate::upright::sky),
+        (crate::upright::SKY, crate::sky::sky),
         (crate::shadow::PLACE, crate::shadow::place),
         (crate::frame_picture::BLIT, crate::frame_picture::blit),
         (crate::light::LIGHT_PART, crate::light::light_part),

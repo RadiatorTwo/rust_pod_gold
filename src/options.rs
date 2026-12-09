@@ -1,7 +1,7 @@
 //! The port's settings menu (F10): the display (the framework's rows: fullscreen,
 //! resolution, vsync, frame rate limit, pictures, widescreen), the HUD (hud.rs: its parts
 //! in the corners, each shown or hidden), the game's language, and Advanced (field of view,
-//! sub-pixel geometry, upright verticals, draw distance, shadows, quick sound, car detail, collision boxes, speed steering),
+//! sub-pixel geometry, upright verticals, sky to the horizon, draw distance, shadows, quick sound, car detail, collision boxes, speed steering),
 //! the controls (controls.rs) and Gameplay. Saved in the
 //! game's registry key (game_files/POD/registry.txt).
 
@@ -47,6 +47,12 @@ pub fn pages() -> Vec<Page> {
                     |on| crate::subpixel::SUBPIXEL.set(on),
                 ),
                 crate::upright::option(),
+                Row::on_off(
+                    "Sky to the horizon",
+                    "The sky goes on below its edge, to the horizon or fading out. Off: the original's hard edge, black below",
+                    || crate::sky::SKY_TO_HORIZON.get(),
+                    |on| crate::sky::SKY_TO_HORIZON.set(on),
+                ),
                 Row::on_off(
                     "Draw distance",
                     "The whole track drawn far ahead. Off: the original's (scenery pops in, gaps)",

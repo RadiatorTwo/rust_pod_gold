@@ -15,6 +15,7 @@ mod pad;
 mod pictures;
 mod pvr;
 mod shadow;
+mod sky;
 mod subpixel;
 mod texel;
 mod upright;

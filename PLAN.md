@@ -95,6 +95,20 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   [0x655eac] shifted), all put back after the view. At 100 % with the original field of view
   the cars looked much longer (the shift's stretch at the bottom); 50 % with 90 degrees: walls
   nearly upright, the car in proportion (Beltane)
+- [x] sky to the horizon (src/sky.rs, F10 Advanced "Sky to the horizon", on; open-pod's idea,
+  docs/open-pod.md): the game draws the sky (0x48d774) only above a unit height of 0x2ee0
+  (10.5 degrees), black below with a hard edge; lower its 16.16 would overflow (distance =
+  height / sin). A band below it in floats, drawn just before the sky's first polygon (0x49b088)
+  with the sky's Glide state (its texture, combine units, w-buffer depth test LEQUAL without
+  writes: the sky is drawn after the track and only shows where nothing nearer is). The plane
+  mapped on as 0x48d774 maps it (a centred sky: its picture's rim), oow in proportion to the
+  view depth (the game's own 0.0002 for every sky vertex, the band's farther). Tinted as at
+  10.5 degrees (0x49b088: [0x655e80] whiten: grey k added, else alpha 255 - k, k = (light &
+  0x7f80) - 0x6000 >> 4), then blended towards the texture's average colour (glide
+  `texture_average`) the nearer the horizon. Whitened fully by 10.5 degrees (Pompeii, City,
+  Burrow; a centred sky by its light without the clamp): on to the horizon. Else it fades to
+  black over 2 degrees below 10.5 (Roc: the red sky goes on softly). The blended passes keep
+  the game's depth test (with ALWAYS they covered the walls)
 - [x] field of view (src/wide.rs, F10 Advanced "Field of view": Original, 110..70 degrees
   across at 4:3, default 90): POD projects with a focal length of 192 pixels for 640x480,
   ~118 degrees across, ~100 up and down, its chase camera looking ~25 degrees down. The
@@ -255,7 +269,7 @@ Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Open
 
-- Ideas from open-pod (docs/open-pod.md): the sky to the horizon without the hard edge, lines at
+- Ideas from open-pod (docs/open-pod.md): the panorama's top and bottom fading out, lines at
   sprite edges with anti-aliasing.
 - PowerVR build: split screen with two pads, the car reset. A frame's own picture without the
   read-back (the HUD found another way), for 240 Hz.

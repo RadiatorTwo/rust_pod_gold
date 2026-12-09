@@ -601,6 +601,9 @@ impl Attributes {
 /// A point of a sky polygon projected (`SCALE_VECTOR`): its exact place.
 pub fn sky_point(c: &mut Cpu) {
     let back = mem().rd32(c.r[ESP]);
+    if back == crate::sky::FRAME_SET_RETURN.at() {
+        crate::sky::frame_set(c.r[ESP] + 4);
+    }
     if SUBPIXEL.get() && SKY_PROJECTED_RETURNS.iter().any(|r| r.at() == back) {
         let k = (c.r[EBP] / RECORD) as usize;
         if k == 0 {
@@ -661,7 +664,11 @@ fn view_edges() -> [i32; 4] {
 
 pub fn sky_draw(c: &mut Cpu) {
     let (n, records) = (c.r[EAX], c.r[EBX]);
-    let ours = SUBPIXEL.get() && mem().rd32(c.r[ESP]) == SKY_CALL_RETURN.at();
+    let from_sky = mem().rd32(c.r[ESP]) == SKY_CALL_RETURN.at();
+    if from_sky {
+        crate::sky::before_polygon();
+    }
+    let ours = SUBPIXEL.get() && from_sky;
     if ours {
         let p = sky_vertices(c.r[ESP] + 4, records, n);
         VERTS.lock().unwrap().polygon = p;
