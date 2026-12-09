@@ -70,6 +70,10 @@ this can be changed in F10, Controls. The menus work with the D-pad, A and B.
 - The whole track drawn far ahead (no scenery popping in, no gaps), cars always with their
   full model, car shadows always on the ground
 - Upright verticals: less of the camera's downward tilt, walls more upright
+- The sky goes on down to the horizon (the original has a hard edge and black below it)
+- The PowerVR version of the game (`WPODPVR.EXE` from the same CD) as a second renderer, with
+  its own look. Choose it in the launcher (Display, Renderer). Not every improvement works
+  there yet
 - Cars collide where their bodies touch (the original bounced them off with a wide gap)
 - Gamepads (XInput layout, see above)
 - A key to put the car back on the track (Backspace, on the pad Y), as the game does after a
@@ -89,8 +93,8 @@ switch the page, F10 or Esc closes it. Everything applies at once.
 - **HUD:** the parts in the corners or in the 4:3 middle, steady messages, and each part on
   its own: place, lap, standings, lap times, split times, race clock, bars, speed and gear,
   damage
-- **Advanced:** field of view, sub-pixel geometry, upright verticals, draw distance, shadows,
-  quick sound, car detail, collision boxes
+- **Advanced:** field of view, display pace, sub-pixel geometry, upright verticals, sky to the
+  horizon, draw distance, shadows, quick sound, car detail, collision boxes, speed steering
 - **Controls:** the keys and pad controls for driving and for putting the car back on the
   track, stick pedals
 - **Gameplay:** language, save every race
