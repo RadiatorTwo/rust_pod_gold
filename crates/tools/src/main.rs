@@ -4,6 +4,7 @@
 //! ```text
 //! rtools imports  <exe>                     the imported functions, by DLL
 //! rtools missing  <exe> [options]           instructions the lifter does not support yet
+//! rtools simd     <exe|dll> [options]       MMX, SSE, 3DNow! instructions by CPU feature, and where CPUID is asked
 //! rtools dis      <exe> <addr|all> [opt]    a function as discovery sees it
 //! rtools at       <exe> <addr>...           the instruction at each address
 //! rtools smc      <exe> [options]           self-modifying code: fields and rewritten code
@@ -11,7 +12,7 @@
 //! rtools iso      <image> [--extract <dir>] the files of a CD image (.iso, .bin), or copy them out
 //! rtools iscab    <data1.hdr|data1.cab> [--extract <dir>]   an InstallShield 5/6 cabinet's files
 //! rtools movie    <file.mpg> [out dir]      decode an MPEG-1 movie (frames.rgb, audio.raw)
-//! rtools vermap   <reference exe> <other exe> <functions.json>   address map between versions
+//! rtools vermap   <reference exe> <other exe> <functions.json> [--check <file>]   address map between versions (--check: how the addresses in a file map)
 //!
 //! options: --functions <functions.json>     function list (a Ghidra export; default: found)
 //!          --symbols <symbols.txt>          names for addresses
@@ -104,6 +105,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("imports") => imports(&args),
         Some("missing") => missing(&args),
+        Some("simd") => simd(&args),
         Some("dis") => dis(&args),
         Some("at") => at(&args),
         Some("smc") => smc(&args),
@@ -114,7 +116,7 @@ fn main() {
         Some("vermap") => vermap::run(&args),
         _ => {
             eprintln!(
-                "usage: rtools imports|missing|dis|at|smc|dialogs|iso|iscab|movie|vermap ... (see the source's head)"
+                "usage: rtools imports|missing|simd|dis|at|smc|dialogs|iso|iscab|movie|vermap ... (see the source's head)"
             );
             std::process::exit(2);
         }
@@ -152,6 +154,51 @@ fn missing(args: &[String]) {
         }
     }
     eprintln!("{} instructions not supported", seen.len());
+}
+
+/// The vector instructions of the code by the CPU feature they need (what CPUID must report
+/// for the game to take those paths), with the functions using them, and the CPUID calls.
+fn simd(args: &[String]) {
+    use iced_x86::{CpuidFeature, Mnemonic};
+    use std::collections::BTreeMap;
+    let (img, ranges) = load(args);
+    let mut code = Code::new(&img);
+    let prog = Program::build(&mut code, &ranges);
+    println!("{} functions", prog.fns.len());
+    let vector = |f: CpuidFeature| {
+        let n = format!("{f:?}");
+        n.starts_with("MMX")
+            || n.starts_with("SSE")
+            || n.starts_with("D3NOW")
+            || n.starts_with("AVX")
+            || n == "FXSR"
+    };
+    // feature -> (instructions, functions)
+    let mut by: BTreeMap<String, (usize, std::collections::BTreeSet<u32>)> = BTreeMap::new();
+    let mut unsupported = 0;
+    for (&at, f) in &prog.fns {
+        for &a in &f.ins {
+            let i = code.at(a).unwrap();
+            if i.mnemonic() == Mnemonic::Cpuid {
+                println!("cpuid at {a:#x} in {}", f.name);
+            }
+            let feats: Vec<_> = i.cpuid_features().iter().copied().filter(|&f| vector(f)).collect();
+            if feats.is_empty() {
+                continue;
+            }
+            if recomp::lift::unsupported(&i).is_some() {
+                unsupported += 1;
+            }
+            let e = by.entry(format!("{feats:?}")).or_default();
+            e.0 += 1;
+            e.1.insert(at);
+        }
+    }
+    for (feat, (n, fns)) in &by {
+        let some: Vec<String> = fns.iter().take(8).map(|a| format!("{a:#x}")).collect();
+        println!("{feat:<24} {n:>6} instructions in {:>4} functions  {}", fns.len(), some.join(" "));
+    }
+    println!("{unsupported} of them not lifted yet");
 }
 
 fn dis(args: &[String]) {

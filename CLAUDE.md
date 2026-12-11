@@ -1,6 +1,6 @@
 # CLAUDE.md — POD Gold in Rust
 
-Hand-over for future sessions. What is done and what is open: **PLAN.md** (keep it current).
+Hand-over for future sessions. What is open and what was learned: **PLAN.md** (keep it current); what is done: **DONE.md**.
 
 ## Goal
 

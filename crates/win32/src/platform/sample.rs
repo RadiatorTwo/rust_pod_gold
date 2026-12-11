@@ -78,7 +78,11 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
     log!("sample: started");
     loop {
         std::thread::sleep(std::time::Duration::from_micros(500));
-        let mut ctx: CONTEXT = unsafe { std::mem::zeroed() };
+        // GetThreadContext wants it 16-byte aligned (else ERROR_NOACCESS, now and then)
+        #[repr(C, align(16))]
+        struct Aligned(CONTEXT);
+        let mut aligned: Aligned = unsafe { std::mem::zeroed() };
+        let ctx = &mut aligned.0;
         ctx.ContextFlags = CONTEXT_FULL_AMD64;
         let ours = |a: u64| {
             (lo..hi).contains(&(a as usize)) || (own_text().0..own_text().1).contains(&(a as usize))
@@ -87,7 +91,7 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
             if SuspendThread(h) == u32::MAX {
                 return;
             }
-            let ok = GetThreadContext(h, &mut ctx);
+            let ok = GetThreadContext(h, ctx);
             // in system code: its stack, copied while it stands (read without faulting)
             let mut got = 0;
             if ok != 0 && !ours(ctx.Rip) {
@@ -139,7 +143,8 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
         if !ours(ctx.Rip) && stack_len > 0 {
             // unwound on the copy, up to the first frame in our code or the game's
             let base = stack.as_ptr() as u64;
-            let mut c = ctx;
+            let mut c = Aligned(*ctx);
+            let c = &mut c.0;
             c.Rsp = base;
             // (a module's frames one after another named once: a driver's run is deep)
             let mut last = key.clone();
@@ -160,7 +165,7 @@ fn sample(h: windows_sys::Win32::Foundation::HANDLE) {
                             image,
                             c.Rip,
                             f,
-                            &mut c,
+                            c,
                             &mut data,
                             &mut frame,
                             std::ptr::null_mut(),
@@ -234,7 +239,7 @@ fn function_of(starts: &[(usize, u32)], g: u32) -> String {
 /// The host module an address is in, with the offset in 4 KB pages for our own (".exe+page").
 /// Looked up per 64 KB (`known`).
 #[cfg(windows)]
-fn module_of(a: usize, known: &mut HashMap<usize, Option<(usize, String)>>) -> String {
+pub(super) fn module_of(a: usize, known: &mut HashMap<usize, Option<(usize, String)>>) -> String {
     use windows_sys::Win32::System::LibraryLoader::{
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         GetModuleFileNameW, GetModuleHandleExW,
