@@ -16,6 +16,7 @@ mod pictures;
 mod pvr;
 mod shadow;
 mod sky;
+mod gpu_mesh;
 mod subpixel;
 mod texel;
 mod upright;

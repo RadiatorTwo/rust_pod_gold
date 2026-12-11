@@ -46,6 +46,12 @@ pub fn pages() -> Vec<Page> {
                     || crate::subpixel::SUBPIXEL.get(),
                     |on| crate::subpixel::SUBPIXEL.set(on),
                 ),
+                Row::on_off(
+                    "GPU geometry",
+                    "The GPU projects and clips the 3D scene (faster, exact). Off: the game's own projection on the CPU",
+                    || crate::gpu_mesh::GPU_GEOMETRY.get(),
+                    |on| crate::gpu_mesh::GPU_GEOMETRY.set(on),
+                ),
                 crate::upright::option(),
                 Row::on_off(
                     "Sky to the horizon",
