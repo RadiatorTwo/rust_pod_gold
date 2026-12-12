@@ -152,9 +152,13 @@ fn projection() -> Projection {
     let m = mem();
     let rd_f64 = |a: u32| f64::from_bits(m.rd32(a) as u64 | (m.rd32(a + 4) as u64) << 32);
     let table = |t: Us, k: u32| f32::from_bits(m.rd32(m.rd32(t.at()) + 4 * k));
+    // the step from a pixel inside every screen: the tables stop at the screen's last pixel
+    // (at 640x480 y's holds 479 from 480 on, and a step taken at 512 squeezed the picture
+    // by 6 % towards the top: the shadows, still drawn by the game, sank under the ground)
+    const K: u32 = 256;
     let axis = |t: Us, o: u32| {
-        let (a, b) = (table(t, 0), table(t, 512));
-        (rd_i32(VIEW_OFFSET.at() + o) as f32 + a, (b - a) / 512.0)
+        let (a, b) = (table(t, 0), table(t, K));
+        (rd_i32(VIEW_OFFSET.at() + o) as f32 + a, (b - a) / K as f32)
     };
     let (ox, sx) = axis(SCREEN_X, 0);
     let (oy, sy) = axis(SCREEN_Y, 4);

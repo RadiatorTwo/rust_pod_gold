@@ -190,7 +190,8 @@ fn tint(light: i32) -> u32 {
 }
 
 /// Glide's x (or y) of the game's screen: pixel 0's and the step per pixel (the tables are
-/// linear).
+/// linear up to the screen's last pixel, then hold it: the step from pixel 256, inside every
+/// screen).
 struct Screen {
     start: f64,
     step: f64,
@@ -201,10 +202,10 @@ impl Screen {
         let m = mem();
         let t = m.rd32(table.at());
         let at = |k: u32| f32::from_bits(m.rd32(t + 4 * k)) as f64;
-        let (a, b) = (at(0), at(512));
+        let (a, b) = (at(0), at(256));
         Screen {
             start: rd_i32(VIEW_OFFSET.at() + offset) as f64 + a,
-            step: (b - a) / 512.0,
+            step: (b - a) / 256.0,
         }
     }
 }
