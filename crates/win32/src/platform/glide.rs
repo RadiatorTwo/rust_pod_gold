@@ -320,6 +320,8 @@ struct Glide {
     /// rectangle of the primitive's texture coordinates s0 t0 s1 t1 (floats)
     batch: Vec<u32>,
     batch_mode: u32,
+    /// the projection of the camera-space vertices batched (`add_3d`)
+    projection: Projection,
     gamma: f32,
     /// the depth buffer of `color` (its storage follows the target's size)
     depth_rb: glow::Renderbuffer,
@@ -415,19 +417,44 @@ impl Local {
 fn vertex_layout(gl: &glow::Context) {
     unsafe {
         for (loc, n, off) in [
-            (0, 2, 0),
-            (1, 4, 8),
-            (2, 3, 24),
-            (3, 4, 36),
-            (5, 4, 68),
-            (6, 2, 84),
+            (0, 3, 0),
+            (1, 4, 12),
+            (2, 3, 28),
+            (3, 4, 40),
+            (5, 4, 72),
+            (6, 2, 88),
         ] {
             gl.enable_vertex_attrib_array(loc);
             gl.vertex_attrib_pointer_f32(loc, n, glow::FLOAT, false, 4 * VERTEX as i32, off);
         }
         gl.enable_vertex_attrib_array(4);
-        gl.vertex_attrib_pointer_i32(4, 4, glow::UNSIGNED_INT, 4 * VERTEX as i32, 52);
+        gl.vertex_attrib_pointer_i32(4, 4, glow::UNSIGNED_INT, 4 * VERTEX as i32, 56);
     }
+}
+
+/// Mode bit (the third mode word) of a vertex given in camera space (`draw_3d`): projected by
+/// the vertex shader, clipped by the GPU, its texture place interpolated perspective-correct.
+const MODE_3D: u32 = 1 << 4;
+
+/// The projection of camera-space vertices (`draw_3d`), in the game's screen pixels: a point
+/// (X, Y, Z) is at x = centre.x - X * focal.x / Z, y = centre.y - Y * focal.y / Z, and Glide's
+/// place of pixel (x, y) is origin + (x, y) * step. Nothing nearer than `near` is drawn.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Projection {
+    pub centre: [f32; 2],
+    pub focal: [f32; 2],
+    pub origin: [f32; 2],
+    pub step: [f32; 2],
+    pub near: f32,
+}
+
+/// A vertex in camera space (`draw_3d`): x y z (z the depth, forward), the iterated colour
+/// and alpha (0..255) and Glide's s and t (0..256 over the texture's longer side).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Vertex3 {
+    pub pos: [f32; 3],
+    pub rgba: [f32; 4],
+    pub st: [f32; 2],
 }
 
 /// A number for the calling thread (asked at every Glide call: thread::current() cost).
@@ -441,7 +468,15 @@ fn thread_id() -> u64 {
 
 const VS: &str = r#"
 uniform vec2 space;
-layout(location = 0) in vec2 pos;
+// camera-space vertices (mode bit 4): see `Projection`; flip_h the screen's height when y
+// counts from the bottom (else 0)
+uniform vec2 proj_centre;
+uniform vec2 proj_focal;
+uniform vec2 proj_origin;
+uniform vec2 proj_step;
+uniform float proj_near;
+uniform float flip_h;
+layout(location = 0) in vec3 pos;
 layout(location = 1) in vec4 col;
 layout(location = 2) in vec3 tc;
 layout(location = 3) in vec4 kc;
@@ -450,6 +485,7 @@ layout(location = 5) in vec4 box;
 layout(location = 6) in vec2 dz;
 out vec4 vcol;
 noperspective out vec3 stq;
+smooth out vec2 st3;
 noperspective out vec2 depth;
 flat out vec4 konst;
 flat out uvec4 vmode;
@@ -461,8 +497,18 @@ void main() {
     vmode = mode;
     // s/w, t/w and 1/w go linearly over the screen: divided per pixel (perspective-correct)
     stq = tc;
+    st3 = tc.xy;
     depth = dz;
-    gl_Position = vec4(pos.x / space.x * 2.0 - 1.0, 1.0 - pos.y / space.y * 2.0, 0.0, 1.0);
+    if ((mode.z & 16u) != 0u) {
+        // Glide's x and y times the depth, linear in the camera-space place: valid behind the
+        // eye too, so the GPU clips at the near plane (z = w there) and nowhere further
+        float z = pos.z;
+        vec2 g = (proj_origin + proj_centre * proj_step) * z - pos.xy * proj_focal * proj_step;
+        if (flip_h > 0.0) g.y = flip_h * z - g.y;
+        gl_Position = vec4(g.x / space.x * 2.0 - z, z - g.y / space.y * 2.0, z - 2.0 * proj_near, z);
+    } else {
+        gl_Position = vec4(pos.x / space.x * 2.0 - 1.0, 1.0 - pos.y / space.y * 2.0, 0.0, 1.0);
+    }
 }
 "#;
 
@@ -484,8 +530,10 @@ uniform vec3 fog_color;
 uniform float fog_table[64];  // grFogTable, 0..1
 in vec4 vcol;
 noperspective in vec3 stq;
+smooth in vec2 st3;           // s, t of a camera-space vertex
 noperspective in vec2 depth;  // ooz, oow
 vec2 st;
+float oow;                    // 1 / w: the vertex's, or the GPU's 1 / z for camera space
 flat in vec4 konst;    // the constant colour
 flat in uvec4 vmode;   // combine units and texture, packed by `add`
 flat in vec4 st_box;   // the primitive's texture rectangle
@@ -644,11 +692,13 @@ void main() {
     layer = int((vmode.z >> 8) & 4095u);
     hd_layer = int(vmode.z >> 20) - 1;
     tex_size = ivec2(vmode.w & 0x3ffu, (vmode.w >> 10) & 0x3ffu);
-    st = stq.z != 0.0 ? stq.xy / stq.z : stq.xy;
+    bool camera_space = (vmode.z & 16u) != 0u;
+    st = camera_space ? st3 : stq.z != 0.0 ? stq.xy / stq.z : stq.xy;
+    oow = camera_space ? gl_FragCoord.w : depth.y;
     // the depth compared: z-buffer ooz / 65535 (larger nearer); w-buffer 1 / (w + 1) (larger
     // nearer, exact far away; the depth functions are turned around for it, see `flush`)
     if (depth_mode == 1) gl_FragDepth = clamp((depth.x + depth_bias) / 65535.0, 0.0, 1.0);
-    else if (depth_mode == 2) gl_FragDepth = 1.0 / (1.0 / max(depth.y, 1e-30) + depth_bias + 1.0);
+    else if (depth_mode == 2) gl_FragDepth = 1.0 / (1.0 / max(oow, 1e-30) + depth_bias + 1.0);
     else gl_FragDepth = 0.5;
     float cover = 1.0;
     vec4 t = use_tex != 0 ? sample_tex(cover) : vec4(1.0);
@@ -687,8 +737,8 @@ void main() {
             // entry i is for w = 2^(3 + i/4) / (8 - i%4) (guFogTableIndexToW): four entries per
             // octave of w, evenly spaced in 1/w; between two entries the hardware interpolates
             float i = 63.0;
-            if (depth.y > 0.0) {
-                float w = max(1.0 / depth.y, 1.0);
+            if (oow > 0.0) {
+                float w = max(1.0 / oow, 1.0);
                 float e = floor(log2(w));
                 i = clamp(4.0 * e + 8.0 - 8.0 / (w / exp2(e)), 0.0, 63.0);
             }
@@ -728,9 +778,10 @@ void main() {
 }
 "#;
 
-/// Words per batched vertex: x y, r g b a, sow tow oow, constant r g b a, the mode (4 words),
-/// the texture rectangle s0 t0 s1 t1, ooz oow.
-const VERTEX: usize = 23;
+/// Words per batched vertex: x y z (z 0 but for camera space), r g b a, sow tow oow (s t 1 in
+/// camera space), constant r g b a, the mode (4 words), the texture rectangle s0 t0 s1 t1,
+/// ooz oow.
+const VERTEX: usize = 24;
 
 /// The shaders' uniforms, looked up once.
 struct Uniforms {
@@ -752,6 +803,12 @@ struct Uniforms {
     fog_table: Option<glow::UniformLocation>,
     glow: Option<glow::UniformLocation>,
     cover: Option<glow::UniformLocation>,
+    proj_centre: Option<glow::UniformLocation>,
+    proj_focal: Option<glow::UniformLocation>,
+    proj_origin: Option<glow::UniformLocation>,
+    proj_step: Option<glow::UniformLocation>,
+    proj_near: Option<glow::UniformLocation>,
+    flip_h: Option<glow::UniformLocation>,
 }
 
 impl Uniforms {
@@ -776,6 +833,12 @@ impl Uniforms {
             fog_table: u("fog_table"),
             glow: u("glow"),
             cover: u("cover"),
+            proj_centre: u("proj_centre"),
+            proj_focal: u("proj_focal"),
+            proj_origin: u("proj_origin"),
+            proj_step: u("proj_step"),
+            proj_near: u("proj_near"),
+            flip_h: u("flip_h"),
         }
     }
 }
@@ -1249,6 +1312,7 @@ impl Glide {
                 },
                 batch: Vec::new(),
                 batch_mode: glow::TRIANGLES,
+                projection: Projection::default(),
                 gamma: 1.0,
                 depth_rb,
                 cull: 0,
@@ -1658,6 +1722,14 @@ impl Glide {
             }
             let u = &self.uniforms;
             gl.uniform_2_f32(u.space.as_ref(), self.space.0 as f32, self.space.1 as f32);
+            let p = &self.projection;
+            gl.uniform_2_f32(u.proj_centre.as_ref(), p.centre[0], p.centre[1]);
+            gl.uniform_2_f32(u.proj_focal.as_ref(), p.focal[0], p.focal[1]);
+            gl.uniform_2_f32(u.proj_origin.as_ref(), p.origin[0], p.origin[1]);
+            gl.uniform_2_f32(u.proj_step.as_ref(), p.step[0], p.step[1]);
+            gl.uniform_1_f32(u.proj_near.as_ref(), p.near);
+            let flip = if self.lower_left { self.space.1 as f32 } else { 0.0 };
+            gl.uniform_1_f32(u.flip_h.as_ref(), flip);
             let filter = FILTER.load(Ordering::Relaxed);
             let mipmaps = filter != 0 && s.key & 0xff_ffff == 0;
             gl.uniform_1_i32(u.mipmaps.as_ref(), mipmaps as i32);
@@ -1864,6 +1936,76 @@ impl Glide {
         }
     }
 
+    /// Add triangles of camera-space vertices (three each), projected by `projection`, drawn
+    /// with the state set as for grDrawTriangle. No culling: the caller decides which faces.
+    fn add_3d(&mut self, gl: &glow::Context, projection: &Projection, verts: &[Vertex3]) {
+        if self.batch_mode != glow::TRIANGLES || self.projection != *projection {
+            self.flush(gl);
+            self.batch_mode = glow::TRIANGLES;
+            self.projection = *projection;
+        }
+        let k = self.constant;
+        let ch = |sh: u32| ((k >> sh & 0xff) as f32 / 255.0).to_bits();
+        let konst = [ch(16), ch(8), ch(0), ch(24)];
+        let bytes = |u: [u32; 5]| u[0] | u[1] << 8 | u[2] << 16 | u[3] << 24;
+        if let Some(a) = self.tex {
+            self.repalette(a);
+            self.commit(gl, a);
+        }
+        let tex = self.tex.and_then(|a| self.textures.get(&a));
+        let mode = [
+            bytes(self.cc),
+            bytes(self.ac),
+            (self.cc[4] & 1)
+                | (self.ac[4] & 1) << 1
+                | (tex.is_some() as u32) << 2
+                | (self.tex_alpha_zero as u32) << 3
+                | MODE_3D
+                | tex.map_or(0, |t| t.layer << 8 | t.hd.map_or(0, |l| l + 1) << 20),
+            tex.map_or(0, |t| t.w | t.h << 10) | self.alpha_test.0 << 20 | self.alpha_test.1 << 24,
+        ];
+        let k = tex.map_or(1.0, |t| t.w.max(t.h) as f32 / 256.0);
+        self.batch.reserve(verts.len() * VERTEX);
+        for t in verts.chunks_exact(3) {
+            let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+            for v in t {
+                let (s, tt) = (v.st[0] * k, v.st[1] * k);
+                b = [b[0].min(s), b[1].min(tt), b[2].max(s), b[3].max(tt)];
+            }
+            let b = b.map(f32::to_bits);
+            for v in t {
+                let f = f32::to_bits;
+                let vertex: [u32; VERTEX] = [
+                    f(v.pos[0]),
+                    f(v.pos[1]),
+                    f(v.pos[2]),
+                    f(v.rgba[0]),
+                    f(v.rgba[1]),
+                    f(v.rgba[2]),
+                    f(v.rgba[3]),
+                    f(v.st[0] * k),
+                    f(v.st[1] * k),
+                    f(1.0),
+                    konst[0],
+                    konst[1],
+                    konst[2],
+                    konst[3],
+                    mode[0],
+                    mode[1],
+                    mode[2],
+                    mode[3],
+                    b[0],
+                    b[1],
+                    b[2],
+                    b[3],
+                    0,
+                    f(1.0 / v.pos[2]),
+                ];
+                self.batch.extend_from_slice(&vertex);
+            }
+        }
+    }
+
     /// Add vertices (GrVertex at guest addresses) as primitives of `mode`.
     fn add(&mut self, gl: &glow::Context, mode: u32, verts: &[u32]) {
         let m = mem();
@@ -1956,6 +2098,7 @@ impl Glide {
             let vertex: [u32; VERTEX] = [
                 x.to_bits(),
                 y.to_bits(),
+                0,
                 m.rd32(v + 0xc),
                 m.rd32(v + 0x10),
                 m.rd32(v + 0x14),
@@ -3109,6 +3252,12 @@ pub fn draw_image(rect: [f32; 4], size: (u32, u32), rgba: &[u8], (r0, r1): (i32,
     });
 }
 
+/// Triangles of camera-space vertices (three each), drawn with the state the game set and
+/// projected on the GPU (see `Projection`). The caller culls back faces.
+pub fn draw_3d(projection: &Projection, verts: &[Vertex3]) {
+    with(|g, gl| g.add_3d(gl, projection, verts));
+}
+
 /// Triangles of a port's own (GrVertex at guest addresses, three each), drawn as grDrawTriangle
 /// draws them: with the state the game set.
 pub fn draw_triangles(verts: &[u32]) {
@@ -3124,6 +3273,19 @@ pub fn draw_triangles(verts: &[u32]) {
 /// alpha test, depth tested as the game set it but not written (drawn over triangles of the
 /// same depth, they show where those did). The game's state is put back after them.
 pub fn draw_blended(verts: &[u32]) {
+    blended(|g, gl| {
+        for t in verts.chunks_exact(3) {
+            g.add(gl, glow::TRIANGLES, t);
+        }
+    });
+}
+
+/// `draw_blended` for camera-space vertices (`draw_3d`).
+pub fn draw_3d_blended(projection: &Projection, verts: &[Vertex3]) {
+    blended(|g, gl| g.add_3d(gl, projection, verts));
+}
+
+fn blended(draw: impl FnOnce(&mut Glide, &glow::Context)) {
     with(|g, gl| {
         let (cc, ac, tex, test, zero) = (g.cc, g.ac, g.tex, g.alpha_test, g.tex_alpha_zero);
         let state = g.state;
@@ -3135,9 +3297,7 @@ pub fn draw_blended(verts: &[u32]) {
         // colour and alpha: LOCAL, NONE, LOCAL_ITERATED, OTHER_ITERATED
         (g.cc, g.ac) = ([1, 0, 0, 0, 0], [1, 0, 0, 0, 0]);
         (g.tex, g.alpha_test, g.tex_alpha_zero) = (None, (7, 0), false);
-        for t in verts.chunks_exact(3) {
-            g.add(gl, glow::TRIANGLES, t);
-        }
+        draw(g, gl);
         (g.cc, g.ac, g.tex, g.alpha_test, g.tex_alpha_zero) = (cc, ac, tex, test, zero);
         g.set(gl, |s| *s = state);
     });

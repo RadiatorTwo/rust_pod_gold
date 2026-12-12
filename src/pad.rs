@@ -9,8 +9,11 @@
 //! (+0x548) are scaled for the calls of a pad player's car (`limited`).
 //!
 //! Nothing has to be set for it (`player_controls`): on one screen the player drives with what
-//! was used last, the pad or the keyboard. In a split screen race with two pads each player
-//! has one, with one pad player 1 has the keyboard and player 2 the pad.
+//! was used last, the pad or the keyboard, and every connected pad drives (`split_race`,
+//! `win32::Game::pads_as_one`: a second "gamepad" that is none, such as Steam's virtual pad,
+//! cannot take the real one's place; issue #13). In a split screen race with two pads each
+//! player has one, with one pad player 1 has the keyboard and player 2 the pad; F10 Controls
+//! chooses a player's pad (`split_pad`).
 //!
 //! In the menus (they work with the keyboard) the D-pad or the left stick are the arrow keys,
 //! A is Enter, B Escape and Start Enter; in a race Start pauses (Escape). The joystick's axes
@@ -288,20 +291,17 @@ pub fn pvr_player_controls(c: &mut Cpu) {
 fn controls(c: &mut Cpu, controller: u32, cars: u32, joysticks: u32, k: &Kinds, split: bool) {
     let m = mem();
     let player = controller.wrapping_sub(cars) / 0xb0;
-    let pads = (0..2).filter(|&n| dinput::player_pad(n).is_some()).count() as u32;
     // the pad the player drives with, None: the keyboard
-    let pad = match (split, player, pads) {
-        (false, _, _) => pad_in_hand().then_some(0),
-        (true, 0, 2) => Some(0),
-        (true, 1, 2) => Some(1),
-        (true, 1, 1) => Some(0),
-        _ => None,
+    let pad = if split {
+        split_pad(player)
+    } else {
+        pad_in_hand().then_some(0)
     };
     // a pad player's joystick record is its pad's, a keyboard player's in split screen the
     // other one
     let n = match pad {
         Some(n) => n,
-        None if split => 1 - player.min(1),
+        None if split => 1 - split_pad(1 - player.min(1)).unwrap_or(player.min(1)),
         None => m.rd32(controller + 0x40),
     };
     let j = joysticks + 0x34 * n;
@@ -353,6 +353,27 @@ fn reset_car(c: &mut Cpu, car: u32) {
     c.r = saved;
 }
 
+/// In a split screen race the pad (`dinput::player_pad` n) player p drives with: with two pads
+/// each player their own; a single one player 2's, player 1 has the keyboard, unless a pad
+/// was chosen for a player in F10 (then the one chosen).
+fn split_pad(player: u32) -> Option<u32> {
+    let has = |n| dinput::player_pad(n).is_some();
+    split_pad_of(player.min(1), [has(0), has(1)], dinput::pads_chosen())
+}
+
+fn split_pad_of(player: u32, has: [bool; 2], chosen: bool) -> Option<u32> {
+    match has {
+        [true, true] => Some(player),
+        [true, false] if !chosen => (player == 1).then_some(0),
+        _ => has[player as usize].then_some(player),
+    }
+}
+
+/// A split screen race runs: each player has their own pad (`win32::Game::pads_as_one` off).
+pub fn split_race() -> bool {
+    crate::frames::views() == 2 && racing()
+}
+
 /// The pad was used after the keyboard (and is still there).
 fn pad_in_hand() -> bool {
     use win32::platform::window;
@@ -387,5 +408,27 @@ pub fn start() -> PadStart {
         PadStart::Escape
     } else {
         PadStart::Enter
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_pad_of;
+
+    #[test]
+    fn split_screen_pads() {
+        // two pads: each player their own
+        assert_eq!(split_pad_of(0, [true, true], false), Some(0));
+        assert_eq!(split_pad_of(1, [true, true], false), Some(1));
+        // one pad, nothing chosen: player 2's, player 1 on the keyboard
+        assert_eq!(split_pad_of(0, [true, false], false), None);
+        assert_eq!(split_pad_of(1, [true, false], false), Some(0));
+        // one pad chosen for player 1 (or player 2 set to none)
+        assert_eq!(split_pad_of(0, [true, false], true), Some(0));
+        assert_eq!(split_pad_of(1, [true, false], true), None);
+        // one pad chosen for player 2
+        assert_eq!(split_pad_of(0, [false, true], true), None);
+        assert_eq!(split_pad_of(1, [false, true], true), Some(1));
+        assert_eq!(split_pad_of(1, [false, false], false), None);
     }
 }

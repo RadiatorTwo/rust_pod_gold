@@ -16,6 +16,7 @@ mod pictures;
 mod pvr;
 mod shadow;
 mod sky;
+mod gpu_mesh;
 mod subpixel;
 mod texel;
 mod upright;
@@ -180,6 +181,11 @@ impl Game for MyGame {
 
     fn pad_start(&self) -> win32::PadStart {
         pad::start()
+    }
+
+    fn pads_as_one(&self) -> bool {
+        // every pad drives, but in a split screen race each player has their own (issue #13)
+        !pad::split_race()
     }
 
     fn options(&self) -> Vec<win32::platform::options::Page> {

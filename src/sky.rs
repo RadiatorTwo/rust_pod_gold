@@ -65,8 +65,6 @@ const SUN_GLOW: Us = Us(0x656740);
 const WHITEN: Us = Us(0x655e80);
 /// 0x49b088's factor from a texture coordinate (16.16) to Glide's s and t (a double).
 const ST_SCALE: Us = Us(0x4eadf2);
-/// 0x49b088's first GrVertex (its depth and the rest taken as they are).
-const TEMPLATE: Us = Us(0x6475c8);
 /// The f32 tables of Glide's x and y per whole pixel (pointers), the view's place added.
 const SCREEN_X: Us = Us(0x4ee4e8);
 const SCREEN_Y: Us = Us(0x4ee4ec);
@@ -87,14 +85,6 @@ const OVERLAP: f64 = 0.01;
 /// The band's rows (in unit height) and columns (around the eye).
 const ROW: f64 = 0.008;
 const COLUMNS: usize = 64;
-/// Directions nearer the view's plane than this (the cosine to its depth axis) are cut off.
-const NEAR_COS: f64 = 0.1;
-/// The game's oow for every sky vertex (0x49b088's 0x3951b717): the band's are below it
-/// (farther), in proportion to the depth, so its texture is perspective correct.
-const SKY_OOW: f64 = 0.0002;
-
-/// A GrVertex: x y z r g b ooz a oow, then tmu 0's sow tow oow.
-const VERTEX: u32 = 0x3c;
 
 type Vec3 = [f64; 3];
 
@@ -116,8 +106,6 @@ struct Frame {
 
 /// The frame of the sky drawn now (None: not reached, or its band drawn).
 static FRAME: Mutex<Option<Frame>> = Mutex::new(None);
-/// The GrVertex the band is written to (guest memory, grown as needed).
-static BUFFER: Mutex<(u32, u32)> = Mutex::new((0, 0));
 
 fn rd_i32(a: u32) -> i32 {
     mem().rd32(a) as i32
@@ -201,21 +189,31 @@ fn tint(light: i32) -> u32 {
     ((light & 0x7f80).wrapping_sub(0x6000) as u32 >> 4) & 0xff
 }
 
-/// Glide's x (or y) for a pixel of the game's screen, between the table's whole pixels.
-fn screen(table: Us, offset: u32, px: f64) -> f32 {
-    let m = mem();
-    let t = m.rd32(table.at());
-    let at = |k: u32| f32::from_bits(m.rd32(t + 4 * k)) as f64;
-    let (a, b) = (at(0), at(512));
-    (rd_i32(VIEW_OFFSET.at() + offset) as f64 + a + px * (b - a) / 512.0) as f32
+/// Glide's x (or y) of the game's screen: pixel 0's and the step per pixel (the tables are
+/// linear).
+struct Screen {
+    start: f64,
+    step: f64,
 }
 
-/// A point of the band: where it is drawn, its texture coordinates, its unit height.
+impl Screen {
+    fn new(table: Us, offset: u32) -> Screen {
+        let m = mem();
+        let t = m.rd32(table.at());
+        let at = |k: u32| f32::from_bits(m.rd32(t + 4 * k)) as f64;
+        let (a, b) = (at(0), at(512));
+        Screen {
+            start: rd_i32(VIEW_OFFSET.at() + offset) as f64 + a,
+            step: (b - a) / 512.0,
+        }
+    }
+}
+
+/// A point of the band: its place in the camera's space (on the sky's plane), its texture
+/// coordinates, its unit height.
 #[derive(Clone, Copy)]
 struct Point {
-    x: f32,
-    y: f32,
-    oow: f32,
+    cam: [f64; 3],
     s: f32,
     t: f32,
     sin: f64,
@@ -249,12 +247,21 @@ fn draw_band(f: &Frame) {
         f64::from_bits(m.rd32(ST_SCALE.at()) as u64 | (m.rd32(ST_SCALE.at() + 4) as u64) << 32);
     // the centred picture's rim: x / z at 10.5 degrees
     let rim = (1.0 - SKY_NEAR * SKY_NEAR).sqrt() / SKY_NEAR;
+    let unshift = 0.5f64.powi(shift as i32);
+    let depth_len = dot(f.depth, f.depth).sqrt();
+    let (sx, sy) = (Screen::new(SCREEN_X, 0), Screen::new(SCREEN_Y, 4));
+    // the GPU projects the band as 0x48d774 does its sky: x = cx - X * fx / Z (X, Y along the
+    // view's scaled axes, Z along its depth axis). Each direction is given as the point where
+    // it meets the sky's plane (divided by its unit height), so the texture, mapped on that
+    // plane, is interpolated perspective-correct; the GPU clips what lies behind the eye.
+    let projection = glide::Projection {
+        centre: [f.cx as f32, f.cy as f32],
+        focal: [f.fx as f32, f.fy as f32],
+        origin: [sx.start as f32, sy.start as f32],
+        step: [sx.step as f32, sy.step as f32],
+        near: (depth_len * 1e-3) as f32,
+    };
     let point = |v: Vec3| -> Point {
-        let len = dot(v, v).sqrt();
-        let v = v.map(|c| c / len);
-        let d = dot(v, f.depth);
-        let px = f.cx - dot(v, f.x) / d * f.fx;
-        let py = f.cy - dot(v, f.y) / d * f.fy;
         let sin = v[2].max(HORIZON_SIN);
         let (u, w) = if centred {
             let h = (v[0] * v[0] + v[1] * v[1]).sqrt().max(1e-9);
@@ -264,26 +271,16 @@ fn draw_band(f: &Frame) {
                 v[1] * r * f.centred_scale + 16384.0,
             )
         } else {
-            let to = |k: usize| ((v[k] * f.height / sin + f.eye[k]) / 2f64.powf(shift)) + drift;
+            let to = |k: usize| ((v[k] * f.height / sin + f.eye[k]) * unshift) + drift;
             (to(0), to(1))
         };
-        // 1 / the depth along the view, up to a constant: sin / the cosine to the depth axis
-        // (at most 1.93 in the band, so halved it stays below the game's)
-        let cos = d / dot(f.depth, f.depth).sqrt();
-        let oow = (SKY_OOW * 0.5 * sin / cos.max(NEAR_COS)) as f32;
+        let cam = [dot(v, f.x) / sin, dot(v, f.y) / sin, dot(v, f.depth) / sin];
         Point {
-            x: screen(SCREEN_X, 0, px),
-            y: screen(SCREEN_Y, 4, py),
-            oow,
+            cam,
             s: (u * st) as f32,
             t: (w * st) as f32,
             sin: v[2],
         }
-    };
-    let dir = |sin: f64, k: usize| -> Vec3 {
-        let a = std::f64::consts::TAU * k as f64 / COLUMNS as f64;
-        let cos = (1.0 - sin * sin).sqrt();
-        [cos * a.cos(), cos * a.sin(), sin]
     };
     let mut rows = vec![SKY_NEAR + OVERLAP];
     let mut s = SKY_NEAR;
@@ -292,63 +289,72 @@ fn draw_band(f: &Frame) {
         s -= ROW;
     }
     rows.push(bottom);
+    let around: [(f64, f64); COLUMNS + 1] = std::array::from_fn(|k| {
+        let a = std::f64::consts::TAU * k as f64 / COLUMNS as f64;
+        (a.cos(), a.sin())
+    });
     let edges = std::array::from_fn::<f64, 4, _>(|k| rd_i32(VIEW_EDGES.at() + 4 * k as u32) as f64);
     let fade = |sin: f64| ((SKY_NEAR - sin) / EDGE_FADE).clamp(0.0, 1.0) as f32;
     let average_share = |sin: f64| (1.0 - sin / SKY_NEAR).clamp(0.0, 1.0) as f32;
-    let mut tris: Vec<[Point; 3]> = Vec::new();
-    for r in rows.windows(2) {
+    let width = COLUMNS + 1;
+    let points: Vec<Point> = rows
+        .iter()
+        .flat_map(|&sin| {
+            let cos = (1.0 - sin * sin).sqrt();
+            around.iter().map(move |&(c, s)| [cos * c, cos * s, sin])
+        })
+        .map(point)
+        .collect();
+    // the quads that may show: one corner in front of the eye, not all beyond one edge of the
+    // view (the GPU clips the rest)
+    let ahead = |p: &Point| p.cam[2] > projection.near as f64;
+    let place = |p: &Point| {
+        let z = p.cam[2];
+        (f.cx - p.cam[0] / z * f.fx, f.cy - p.cam[1] / z * f.fy)
+    };
+    let mut quads: Vec<[usize; 4]> = Vec::new();
+    for r in 0..rows.len() - 1 {
         for k in 0..COLUMNS {
-            let quad = [
-                dir(r[0], k),
-                dir(r[0], k + 1),
-                dir(r[1], k + 1),
-                dir(r[1], k),
-            ];
-            let poly = clip_near(&quad, f.depth);
-            if poly.len() < 3 {
+            let q = [r * width + k, r * width + k + 1, (r + 1) * width + k + 1, (r + 1) * width + k];
+            let qp = q.map(|i| &points[i]);
+            if !qp.iter().any(|p| ahead(p)) {
                 continue;
             }
-            if !in_view(f, &poly, edges) {
-                continue;
+            if qp.iter().all(|p| ahead(p)) {
+                let px = qp.map(place);
+                let [l, rt, t, b] = edges;
+                if px.iter().all(|p| p.0 < l)
+                    || px.iter().all(|p| p.0 > rt)
+                    || px.iter().all(|p| p.1 < t)
+                    || px.iter().all(|p| p.1 > b)
+                {
+                    continue;
+                }
             }
-            let pts: Vec<Point> = poly.iter().map(|&v| point(v)).collect();
-            for i in 1..pts.len() - 1 {
-                tris.push([pts[0], pts[i], pts[i + 1]]);
-            }
+            quads.push(q);
         }
     }
-    if tris.is_empty() {
+    if quads.is_empty() {
         return;
     }
     let (rgb, a) = if whiten { (k, 255.0) } else { (0.0, 255.0 - k) };
-    let buf = buffer(tris.len() as u32 * 3);
-    let put = |at: u32, p: &Point, colour: [f32; 4]| {
-        for w in 0..VERTEX / 4 {
-            m.wr32(at + 4 * w, m.rd32(TEMPLATE.at() + 4 * w));
-        }
-        let wf = |o: u32, v: f32| m.wr32(at + o, v.to_bits());
-        wf(0, p.x);
-        wf(4, p.y);
-        wf(0xc, colour[0]);
-        wf(0x10, colour[1]);
-        wf(0x14, colour[2]);
-        wf(0x1c, colour[3]);
-        wf(0x20, p.oow);
-        wf(0x24, p.s * p.oow);
-        wf(0x28, p.t * p.oow);
-        wf(0x2c, p.oow);
-    };
-    let addrs: Vec<u32> = (0..tris.len() as u32 * 3)
-        .map(|i| buf + i * VERTEX)
-        .collect();
-    let write = |colour: &dyn Fn(&Point) -> [f32; 4]| {
-        for (i, p) in tris.iter().flatten().enumerate() {
-            put(addrs[i], p, colour(p));
+    let mut verts: Vec<glide::Vertex3> = Vec::with_capacity(quads.len() * 6);
+    let build = |verts: &mut Vec<glide::Vertex3>, colour: &dyn Fn(&Point) -> [f32; 4]| {
+        verts.clear();
+        for q in &quads {
+            for i in [q[0], q[1], q[2], q[0], q[2], q[3]] {
+                let p = &points[i];
+                verts.push(glide::Vertex3 {
+                    pos: p.cam.map(|c| c as f32),
+                    rgba: colour(p),
+                    st: [p.s, p.t],
+                });
+            }
         }
     };
     // the sky's texture, as the game tints it
-    write(&|_| [rgb, rgb, rgb, a]);
-    glide::draw_triangles(&addrs);
+    build(&mut verts, &|_| [rgb, rgb, rgb, a]);
+    glide::draw_3d(&projection, &verts);
     // its average colour, tinted the same way, more and more towards the horizon
     if let Some(avg) = glide::texture_average() {
         let c = avg.map(|c| {
@@ -358,64 +364,11 @@ fn draw_band(f: &Frame) {
                 c * (255.0 - k)
             }
         });
-        write(&|p| [c[0], c[1], c[2], 255.0 * average_share(p.sin)]);
-        glide::draw_blended(&addrs);
+        build(&mut verts, &|p| [c[0], c[1], c[2], 255.0 * average_share(p.sin)]);
+        glide::draw_3d_blended(&projection, &verts);
     }
     if !haze {
-        write(&|p| [0.0, 0.0, 0.0, 255.0 * fade(p.sin)]);
-        glide::draw_blended(&addrs);
+        build(&mut verts, &|p| [0.0, 0.0, 0.0, 255.0 * fade(p.sin)]);
+        glide::draw_3d_blended(&projection, &verts);
     }
-}
-
-/// Whether a polygon (directions) may show in the view: not all beyond one of its edges.
-fn in_view(f: &Frame, poly: &[Vec3], [l, r, t, b]: [f64; 4]) -> bool {
-    let px: Vec<(f64, f64)> = poly
-        .iter()
-        .map(|&v| {
-            let d = dot(v, f.depth);
-            (f.cx - dot(v, f.x) / d * f.fx, f.cy - dot(v, f.y) / d * f.fy)
-        })
-        .collect();
-    !(px.iter().all(|p| p.0 < l)
-        || px.iter().all(|p| p.0 > r)
-        || px.iter().all(|p| p.1 < t)
-        || px.iter().all(|p| p.1 > b))
-}
-
-/// A polygon of directions cut where it comes nearer the view's plane than `NEAR_COS`.
-fn clip_near(poly: &[Vec3], depth: Vec3) -> Vec<Vec3> {
-    let dl = dot(depth, depth).sqrt();
-    let side = |v: Vec3| dot(v, depth) / dl - NEAR_COS * dot(v, v).sqrt();
-    let mut out = Vec::new();
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
-        let (sa, sb) = (side(a), side(b));
-        if sa >= 0.0 {
-            out.push(a);
-        }
-        if (sa >= 0.0) != (sb >= 0.0) {
-            // the side is not linear along the chord: found by halving
-            let (mut lo, mut hi) = (0.0, 1.0);
-            let at = |t: f64| std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
-            for _ in 0..24 {
-                let mid = (lo + hi) / 2.0;
-                if (side(at(mid)) >= 0.0) == (sa >= 0.0) {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            out.push(at((lo + hi) / 2.0));
-        }
-    }
-    out
-}
-
-/// Guest memory for `n` GrVertex.
-fn buffer(n: u32) -> u32 {
-    let mut b = BUFFER.lock().unwrap();
-    if b.1 < n {
-        *b = (win32::platform::alloc(n.max(1024) * VERTEX), n.max(1024));
-    }
-    b.0
 }

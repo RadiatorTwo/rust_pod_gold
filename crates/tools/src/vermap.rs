@@ -15,6 +15,8 @@ struct Ins {
     key: u64,
     /// absolute addresses in the instruction (displacement, immediate) and a branch target
     addrs: Vec<u32>,
+    /// a thunk: `jmp [slot]` of an import
+    thunk: bool,
 }
 
 /// The image's address range (set from the reference EXE).
@@ -25,9 +27,25 @@ fn in_image(v: u32) -> bool {
     (lo..hi).contains(&v)
 }
 
+/// The code section: the executable one holding the entry point (".text"; Watcom's is "AUTO").
+fn text(img: &Image) -> &recomp::image::Section {
+    img.sections
+        .iter()
+        .find(|s| s.exec && (s.va..s.va + s.vsize).contains(&img.entry))
+        .or_else(|| img.sections.iter().find(|s| s.name == ".text"))
+        .expect("no code section")
+}
+
 fn decode(img: &Image) -> Vec<Ins> {
-    let t = img.sections.iter().find(|s| s.name == ".text").unwrap();
+    let t = text(img);
     let bytes = img.read(t.va, t.vsize as usize).unwrap();
+    // an import's slot stands for its name: the two versions' thunks (`jmp [slot]`) and calls
+    // through their slots match only for the same function, whatever order their tables have
+    let slots: std::collections::HashMap<u32, String> = img
+        .imports()
+        .into_iter()
+        .map(|i| (i.iat, format!("{}!{}", i.dll.to_ascii_lowercase(), i.name)))
+        .collect();
     let mut d = Decoder::with_ip(32, &bytes, t.va as u64, DecoderOptions::NONE);
     let mut out = Vec::new();
     let mut i = Instruction::default();
@@ -38,11 +56,13 @@ fn decode(img: &Image) -> Vec<Ins> {
         let mut b = bytes[off..off + len].to_vec();
         let c = d.get_constant_offsets(&i);
         let mut addrs = Vec::new();
+        let mut import = None;
         let mask =
             |o: usize, n: usize, b: &mut Vec<u8>| b[o..o + n].iter_mut().for_each(|x| *x = 0);
         if c.has_displacement() && c.displacement_size() == 4 {
             let o = c.displacement_offset();
             let v = u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+            import = slots.get(&v);
             if in_image(v) {
                 addrs.push(v);
                 mask(o, 4, &mut b);
@@ -74,9 +94,10 @@ fn decode(img: &Image) -> Vec<Ins> {
             addrs.push(i.near_branch32());
             mask(c.immediate_offset(), c.immediate_size(), &mut b);
         }
+        let thunk = import.is_some() && i.flow_control() == FlowControl::IndirectBranch;
         // FNV-1a of the masked bytes
         let mut h = 0xcbf29ce484222325u64;
-        for x in b {
+        for x in b.into_iter().chain(import.into_iter().flat_map(|n| n.bytes())) {
             h = (h ^ x as u64).wrapping_mul(0x100000001b3);
         }
         out.push(Ins {
@@ -84,6 +105,7 @@ fn decode(img: &Image) -> Vec<Ins> {
             len: len as u32,
             key: h,
             addrs,
+            thunk,
         });
     }
     out
@@ -105,7 +127,7 @@ pub fn run(a: &[String]) {
 
     // align: equal runs, resynchronised on 6 equal instructions within a window
     const RUN: usize = 6;
-    const WIN: usize = 400;
+    const WIN: usize = 4000;
     let same = |i: usize, j: usize| {
         (0..RUN).all(|k| i + k < u.len() && j + k < g.len() && u[i + k].key == g[j + k].key)
     };
@@ -183,13 +205,22 @@ pub fn run(a: &[String]) {
                 .or_default() += 1;
         }
     }
+    // thunks by the import they jump to: their tables' order differs between builds (POD's
+    // MMX build), and a run's delta would put a reference thunk on another function's
+    let theirs: BTreeMap<u64, u32> = g.iter().filter(|x| x.thunk).map(|x| (x.key, x.ip)).collect();
+    for x in u.iter().filter(|x| x.thunk) {
+        match theirs.get(&x.key) {
+            Some(&ip) => {
+                code.insert(x.ip, ip as i64 - x.ip as i64);
+            }
+            None => eprintln!("thunk {:x}: its import is not in the other version", x.ip),
+        }
+    }
     // addresses used by code: each one's most frequent delta (code targets included, as a check)
-    let text_end = us
-        .sections
-        .iter()
-        .find(|s| s.name == ".text")
-        .map(|s| s.va + s.vsize)
-        .unwrap();
+    let text_end = {
+        let t = text(&us);
+        t.va + t.vsize
+    };
     let mut conflict = 0;
     let mut refs: BTreeMap<u32, i64> = BTreeMap::new();
     for (&p, ds) in &data {
@@ -232,6 +263,42 @@ pub fn run(a: &[String]) {
     );
     for (ui, di, gi, dj) in &skipped {
         eprintln!("skip us {ui:x} +{di} / other {gi:x} +{dj}");
+    }
+    // --check <file>: how each address a port uses (hex numbers anywhere in the file) maps
+    if let Some(p) = a.iter().position(|x| x == "--check").and_then(|k| a.get(k + 1)) {
+        let src = std::fs::read_to_string(p).expect("--check file");
+        let text_start = text(&us).va;
+        let matched: std::collections::HashSet<u32> =
+            pairs.iter().chain(&subst).map(|&(i, _)| u[i].ip).collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for w in src.split(|c: char| !c.is_ascii_alphanumeric()) {
+            if let Some(h) = w.strip_prefix("0x") {
+                if let Ok(v) = u32::from_str_radix(h, 16) {
+                    if in_image(v) && v >= us.base + 0x1000 {
+                        seen.insert(v);
+                    }
+                }
+            }
+        }
+        let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
+        for &v in &seen {
+            let table = if v < text_end { &code } else { &refs };
+            let delta = table.range(..=v).next_back().map(|e| *e.1);
+            let kind = if (text_start..text_end).contains(&v) {
+                if matched.contains(&v) { "code matched" } else { "code UNMATCHED" }
+            } else {
+                match data.get(&v) {
+                    Some(ds) if ds.len() == 1 => "data referenced",
+                    Some(_) => "data CONFLICT",
+                    None => "data by run",
+                }
+            };
+            *counts.entry(kind).or_default() += 1;
+            let at = delta.map_or("?".into(), |d| format!("{:x}", v as i64 + d));
+            println!("check {v:x} -> {at}  {kind}");
+        }
+        eprintln!("check: {} addresses {counts:?}", seen.len());
+        return;
     }
 
     // functions of the US version the other one has not: their start matched nothing

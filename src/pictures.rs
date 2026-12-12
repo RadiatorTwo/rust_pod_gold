@@ -11,15 +11,16 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use recomp::ver::Us;
 use win32::platform::mem;
 use win32::platform::tween::{Hist, from_quat, is_rotation, quat};
 
 /// The cars' records: 8, 0xb0 bytes apart.
-const CARS: u32 = 0x669440;
+const CARS: Us = Us(0x669440);
 const CAR: u32 = 0xb0;
 const PLAYERS: u32 = 8;
 /// The views (one per player on the screen, two at most).
-const VIEWS: u32 = 0x6699c0;
+const VIEWS: Us = Us(0x6699c0);
 const VIEW: u32 = 0xd4;
 const VIEW_COUNT: u32 = 2;
 
@@ -52,12 +53,12 @@ fn movers() -> Vec<Mover> {
     let m = mem();
     let mut v: Vec<Mover> = (0..VIEW_COUNT)
         .map(|k| Mover {
-            rot: VIEWS + k * VIEW + 0x10,
-            at: VIEWS + k * VIEW + 4,
+            rot: VIEWS.at() + k * VIEW + 0x10,
+            at: VIEWS.at() + k * VIEW + 4,
         })
         .collect();
     for i in 0..PLAYERS {
-        let group = m.rd32(CARS + i * CAR + 4);
+        let group = m.rd32(CARS.at() + i * CAR + 4);
         if group != 0 {
             v.push(Mover {
                 rot: group + 0x48,

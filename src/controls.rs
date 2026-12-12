@@ -19,7 +19,7 @@ use recomp::ver::Us;
 use std::sync::atomic::AtomicU32;
 use win32::platform::dinput::{self, CONTROLS, Pad, STICK_CONTROLS, STICK_DIRECTIONS};
 use win32::platform::mem;
-use win32::platform::options::{Bound, Page, Row};
+use win32::platform::options::{self, Bound, Page, Row};
 
 pub struct Action {
     /// its rows in the menu: the key's, the pad's
@@ -336,6 +336,12 @@ pub fn page() -> Page {
         },
         |k| set_dword(&DEAD_ZONE, "PadDeadZone", DEAD_ZONES[k]),
     ));
+    rows.extend([
+        options::player_pad(0),
+        options::player_pad(1),
+        options::swap_pads(),
+        options::steam_input(),
+    ]);
     Page {
         title: "Controls",
         rows,
