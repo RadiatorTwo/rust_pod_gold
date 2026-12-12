@@ -27,6 +27,10 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 ## Learned
 
+- Linux, present thread (recomp_kit 9e41d9b, 2026-12-12): its context, first current without a
+  surface, had GL_NONE as draw/read buffer and kept it once it got the window: it drew
+  nothing. `Shared::present` now sets BACK after take_surface.
+
 - MMX build PODX3DFX.EXE (tried 2026-12-11, dropped): its 524 MMX instructions (18 functions
   from 0x4ce590) are only the sound mixers (0x4c0568, Dolby 0x4c0828), which mixer.rs replaces;
   drawing, physics and AI are plain x86/x87 as in WPOD3DFX. It ran with every hook (vermap
