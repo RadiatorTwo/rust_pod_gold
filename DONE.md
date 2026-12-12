@@ -184,6 +184,15 @@ What is done, moved out of PLAN.md (2026-12-11). Open work and what was learned:
   pad Y) calls the game's own reset (0x415770: the middle of the polygon the car was last on,
   as after a fall, 0x4179e0, or on its roof, 0x415a1c), once per press. Tested by script: in a
   race at 131 km/h the key put the car on the track standing, Y too
+- [x] every pad drives (issue #13, as Motorhead's issue #13; src/pad.rs, win32 dinput.rs): the
+  race took player 1's pad as the first device gilrs lists, so a second "gamepad" that is none
+  (Steam's virtual pad, a HID device, the same pad seen twice) left the real pad working in the
+  menus only. `Game::pads_as_one` (recomp_kit's): outside a split screen race every pad is
+  player 1's together (buttons from any, sticks and triggers from the one pushed furthest). In
+  a split screen race each player keeps their own (two pads: pad i; one: player 2's). F10
+  Controls: Player 1 Pad, Player 2 Pad (Auto, None or a connected pad, for this run), Swap
+  Pads, Steam Input Fix. Tested by script (the scripted pad drives); the split screen choice
+  by unit test only
 - [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.8.1, v0.9.0, v0.9.1, v0.10.0, v0.10.1
 - [x] the yellow stripes on the ground ended in the distance on flat parts (Beltane after the
   start) and came back where the track rises: they are in the ground's texture, its outer 8

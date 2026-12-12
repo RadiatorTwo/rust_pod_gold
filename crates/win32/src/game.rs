@@ -149,6 +149,15 @@ pub trait Game: Sync {
         &[]
     }
 
+    /// Every connected pad works the game's pads together, as one (while there is no second
+    /// player at one screen): a second "gamepad" that is none (a Steam or HID device, the same
+    /// pad seen twice) cannot take the real pad's place. Otherwise the game's pad i is the
+    /// i-th connected pad (or the one chosen in the port's menu). Asked at every read, so a
+    /// game may answer by its state (POD: off only in a split screen race).
+    fn pads_as_one(&self) -> bool {
+        false
+    }
+
     /// What the pad's Start is now: Escape (a game's pause), Enter (its menus) or nothing
     /// (while it waits for a control to assign, so Start can be assigned too).
     fn pad_start(&self) -> PadStart {

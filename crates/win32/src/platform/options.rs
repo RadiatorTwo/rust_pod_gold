@@ -257,6 +257,58 @@ pub fn frame_rate_display() -> Row {
 }
 
 /// The glow around bright things (`bloom.rs`; the game calls `glide::bloom`).
+/// Player p's pad (0 or 1): Auto (player 1 the first pad, player 2 the second, or the one the
+/// other player left; a game with `pads_as_one` takes every pad), None, or one of the pads
+/// connected (for this run).
+pub fn player_pad(player: usize) -> Row {
+    use super::dinput;
+    let shown = move |(names, chosen): (Vec<(String, usize)>, [Option<usize>; 2])| {
+        let k = match chosen[player] {
+            None => 0,
+            Some(dinput::DISABLED) => 1,
+            Some(id) => names.iter().position(|e| e.1 == id).map_or(0, |k| k + 2),
+        };
+        let mut list = vec!["Auto".to_string(), "None".to_string()];
+        list.extend(names.into_iter().map(|e| e.0));
+        (list, k)
+    };
+    Row::choice(
+        ["Player 1 Pad", "Player 2 Pad"][player.min(1)],
+        "The gamepad this player uses",
+        move || shown(dinput::pad_choices()),
+        move |k| {
+            let device = match k {
+                0 => None,
+                1 => Some(dinput::DISABLED),
+                k => dinput::pad_choices().0.get(k - 2).map(|e| e.1),
+            };
+            dinput::set_player_pad(player, device);
+        },
+    )
+    // the pads connected now, chosen for this run
+    .run_only()
+}
+
+/// Steam Input's second view of a PlayStation pad left out (`dinput::STEAM_INPUT`).
+pub fn steam_input() -> Row {
+    Row::on_off(
+        "Steam Input Fix",
+        "A PlayStation pad seen twice through Steam: only Steam's",
+        || super::dinput::STEAM_INPUT.get(),
+        |on| super::dinput::STEAM_INPUT.set(on),
+    )
+}
+
+/// The first two pads change places (`dinput::SWAP_PADS`).
+pub fn swap_pads() -> Row {
+    Row::on_off(
+        "Swap Pads",
+        "Player 1 takes the second gamepad, player 2 the first",
+        || super::dinput::SWAP_PADS.get(),
+        |on| super::dinput::SWAP_PADS.set(on),
+    )
+}
+
 pub fn bloom() -> Row {
     Row::choice(
         "Bloom",
