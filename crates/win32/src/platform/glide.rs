@@ -274,6 +274,9 @@ struct Glide {
     ms_max: u32,
     prog: glow::Program,
     vbo: glow::Buffer,
+    /// camera-space vertices (`VERTEX_3D`): their program (the vertex shader with `LEAN`), its
+    /// uniforms, their buffer, and the buffer of draw words (`Lean`) with its texture
+    lean: Lean,
     /// what contexts do not share (vertex arrays, framebuffers), per thread drawing
     locals: HashMap<u64, Local>,
     /// the threads that drew and the swap they last drew at (`with`), the swaps so far
@@ -320,11 +323,15 @@ struct Glide {
     /// rectangle of the primitive's texture coordinates s0 t0 s1 t1 (floats)
     batch: Vec<u32>,
     batch_mode: u32,
+    /// camera-space vertices waiting (`VERTEX_3D` words each; triangles), and the draw words
+    /// their last word indexes; one of `batch` and `batch3` is empty
+    batch3: Vec<u32>,
+    words: Vec<[u32; 8]>,
     /// the projection of the camera-space vertices batched (`add_3d`)
     projection: Projection,
-    /// the light of the lit camera-space vertices batched, and whether the shader has it
+    /// the light of the lit camera-space vertices batched (`Lean::lights_sent`: whether the
+    /// shader has it)
     lights: Lights,
-    lights_sent: bool,
     gamma: f32,
     /// the depth buffer of `color` (its storage follows the target's size)
     depth_rb: glow::Renderbuffer,
@@ -370,6 +377,8 @@ unsafe impl Send for Glide {}
 /// renderbuffer (false, by its number) drawn into, two for copies.
 struct Local {
     vao: glow::VertexArray,
+    /// for camera-space vertices (`lean_layout`)
+    vao3: glow::VertexArray,
     /// without attributes, for drawing LFB pixels
     empty: glow::VertexArray,
     fbos: HashMap<(bool, u64), glow::Framebuffer>,
@@ -380,16 +389,21 @@ struct Local {
 }
 
 impl Local {
-    fn new(gl: &glow::Context, vbo: glow::Buffer) -> Local {
+    fn new(gl: &glow::Context, vbo: glow::Buffer, vbo3: glow::Buffer) -> Local {
         unsafe {
             let vao = gl.create_vertex_array().expect("GL vertex array");
             gl.bind_vertex_array(Some(vao));
             gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
             vertex_layout(gl);
+            let vao3 = gl.create_vertex_array().expect("GL vertex array");
+            gl.bind_vertex_array(Some(vao3));
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo3));
+            lean_layout(gl);
             let empty = gl.create_vertex_array().expect("GL vertex array");
             let fbo = || gl.create_framebuffer().expect("GL framebuffer");
             Local {
                 vao,
+                vao3,
                 empty,
                 fbos: HashMap::new(),
                 copy: [fbo(), fbo()],
@@ -402,6 +416,7 @@ impl Local {
     fn delete(self, gl: &glow::Context) {
         unsafe {
             gl.delete_vertex_array(self.vao);
+            gl.delete_vertex_array(self.vao3);
             gl.delete_vertex_array(self.empty);
             for f in self.fbos.into_values().chain(self.copy) {
                 gl.delete_framebuffer(f);
@@ -433,6 +448,57 @@ fn vertex_layout(gl: &glow::Context) {
         gl.enable_vertex_attrib_array(4);
         gl.vertex_attrib_pointer_i32(4, 4, glow::UNSIGNED_INT, 4 * VERTEX as i32, 56);
     }
+}
+
+/// Words per camera-space vertex (`add_3d`): x y z, r g b a, s t (times the texture's scale),
+/// the triangle's texture rectangle s0 t0 s1 t1, 1/z, and its draw words' index (`words`).
+const VERTEX_3D: usize = 15;
+
+/// The most draw words (`Lean`) a batch holds.
+const WORDS_MAX: usize = 4096;
+
+/// The draw word buffers taken in turn (`Lean::words`): a few frames' draws (~25 a frame in a
+/// race), so the GPU is done with a buffer before it is written again.
+const WORDS_RING: usize = 64;
+
+/// The camera-space vertices' layout (`VERTEX_3D`), for the vertex array bound.
+fn lean_layout(gl: &glow::Context) {
+    unsafe {
+        for (loc, n, off) in [(0, 3, 0), (1, 4, 12), (2, 2, 28), (5, 4, 36), (6, 1, 52)] {
+            gl.enable_vertex_attrib_array(loc);
+            gl.vertex_attrib_pointer_f32(loc, n, glow::FLOAT, false, 4 * VERTEX_3D as i32, off);
+        }
+        gl.enable_vertex_attrib_array(7);
+        gl.vertex_attrib_pointer_i32(7, 1, glow::UNSIGNED_INT, 4 * VERTEX_3D as i32, 56);
+    }
+}
+
+/// The camera-space vertices' own GL objects: the program (`VS` with `LEAN`), its uniforms,
+/// the vertex buffer, the draw words' buffer and the buffer texture reading it (`RGBA32UI`,
+/// two texels a draw: the constant colour as f32 bits, the mode words).
+struct Lean {
+    prog: glow::Program,
+    uniforms: Uniforms,
+    vbo: glow::Buffer,
+    /// a ring of draw word buffers with their textures, one taken a draw: a buffer
+    /// re-specified while a texture still reads it made the driver wait for the GPU
+    words: Vec<(glow::Buffer, glow::Texture)>,
+    next_words: usize,
+    /// whether the program has the current `lights`
+    lights_sent: bool,
+}
+
+/// The index of `words` in a batch's table: the last entry's when equal (vertices come in runs
+/// of the same state), else a new entry; None when a new one is needed and `cap` are there.
+fn push_words(table: &mut Vec<[u32; 8]>, words: [u32; 8], cap: usize) -> Option<u32> {
+    if table.last() == Some(&words) {
+        return Some(table.len() as u32 - 1);
+    }
+    if table.len() >= cap {
+        return None;
+    }
+    table.push(words);
+    Some(table.len() as u32 - 1)
 }
 
 /// Mode bit (the third mode word) of a vertex given in camera space (`draw_3d`): projected by
@@ -508,11 +574,19 @@ uniform int cone_count;
 uniform vec4 light_k;
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec4 col;
+layout(location = 5) in vec4 box;
+#ifdef LEAN
+// camera-space vertices (`VERTEX_3D`): the constant colour and mode from the draw words
+layout(location = 2) in vec2 st;
+layout(location = 6) in float oow;
+layout(location = 7) in uint draw;
+uniform usamplerBuffer words;
+#else
 layout(location = 2) in vec3 tc;
 layout(location = 3) in vec4 kc;
 layout(location = 4) in uvec4 mode;
-layout(location = 5) in vec4 box;
 layout(location = 6) in vec2 dz;
+#endif
 out vec4 vcol;
 noperspective out vec3 stq;
 smooth out vec2 st3;
@@ -560,6 +634,12 @@ int light(int given, vec3 p) {
     return clamp(sum, 0, 0x3ffe);
 }
 void main() {
+#ifdef LEAN
+    vec4 kc = uintBitsToFloat(texelFetch(words, 2 * int(draw)));
+    uvec4 mode = texelFetch(words, 2 * int(draw) + 1);
+    vec3 tc = vec3(st, 1.0);
+    vec2 dz = vec2(0.0, oow);
+#endif
     vcol = col / 255.0;
     if ((mode.z & 32u) != 0u) vcol = band(light(int(col.r), pos)) / 255.0;
     konst = kc;
@@ -882,6 +962,7 @@ struct Uniforms {
     cones: Option<glow::UniformLocation>,
     cone_count: Option<glow::UniformLocation>,
     light_k: Option<glow::UniformLocation>,
+    words: Option<glow::UniformLocation>,
 }
 
 impl Uniforms {
@@ -915,6 +996,7 @@ impl Uniforms {
             cones: u("cones"),
             cone_count: u("cone_count"),
             light_k: u("light_k"),
+            words: u("words"),
         }
     }
 }
@@ -1308,6 +1390,30 @@ impl Glide {
                     .contains("GL_ARB_draw_buffers_blend");
             let prog = compile(gl, VS, FS);
             let vbo = gl.create_buffer().expect("GL buffer");
+            let lean = {
+                let prog = compile(gl, &format!("#define LEAN\n{VS}"), FS);
+                let words = (0..WORDS_RING)
+                    .map(|_| {
+                        let b = gl.create_buffer().expect("GL buffer");
+                        let t = gl.create_texture().expect("GL texture");
+                        gl.bind_buffer(glow::TEXTURE_BUFFER, Some(b));
+                        gl.buffer_data_size(glow::TEXTURE_BUFFER, (WORDS_MAX * 32) as i32, glow::STREAM_DRAW);
+                        gl.bind_texture(glow::TEXTURE_BUFFER, Some(t));
+                        gl.tex_buffer(glow::TEXTURE_BUFFER, glow::RGBA32UI, Some(b));
+                        (b, t)
+                    })
+                    .collect();
+                gl.bind_texture(glow::TEXTURE_BUFFER, None);
+                gl.bind_buffer(glow::TEXTURE_BUFFER, None);
+                Lean {
+                    prog,
+                    uniforms: Uniforms::new(gl, prog),
+                    vbo: gl.create_buffer().expect("GL buffer"),
+                    words,
+                    next_words: 0,
+                    lights_sent: false,
+                }
+            };
             let aniso_max = if gl
                 .supported_extensions()
                 .iter()
@@ -1349,6 +1455,7 @@ impl Glide {
                 ms_max: gl.get_parameter_i32(glow::MAX_SAMPLES).max(0) as u32,
                 prog,
                 vbo,
+                lean,
                 locals: HashMap::new(),
                 drawers: Vec::new(),
                 swaps: 0,
@@ -1388,9 +1495,10 @@ impl Glide {
                 },
                 batch: Vec::new(),
                 batch_mode: glow::TRIANGLES,
+                batch3: Vec::new(),
+                words: Vec::new(),
                 projection: Projection::default(),
                 lights: Lights::default(),
-                lights_sent: false,
                 gamma: 1.0,
                 depth_rb,
                 cull: 0,
@@ -1407,10 +1515,10 @@ impl Glide {
 
     /// This thread's own GL objects.
     fn local(&mut self, gl: &glow::Context) -> &mut Local {
-        let vbo = self.vbo;
+        let (vbo, vbo3) = (self.vbo, self.lean.vbo);
         self.locals
             .entry(thread_id())
-            .or_insert_with(|| Local::new(gl, vbo))
+            .or_insert_with(|| Local::new(gl, vbo, vbo3))
     }
 
     /// This thread's framebuffer drawing into `color`.
@@ -1773,12 +1881,14 @@ impl Glide {
 
     /// Draw what is batched with the current state.
     fn flush(&mut self, gl: &glow::Context) {
-        if self.batch.is_empty() {
+        if self.batch.is_empty() && self.batch3.is_empty() {
             return;
         }
+        let lean = !self.batch3.is_empty();
         let s = self.state;
         let fbo = self.draw_fbo(gl);
-        let vao = self.local(gl).vao;
+        let local = self.local(gl);
+        let vao = if lean { local.vao3 } else { local.vao };
         unsafe {
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
             let mut clip = s.clip;
@@ -1787,7 +1897,7 @@ impl Glide {
                 clip[3] = clip[3].min(r1);
             }
             self.scissor(gl, clip);
-            gl.use_program(Some(self.prog));
+            gl.use_program(Some(if lean { self.lean.prog } else { self.prog }));
             gl.bind_vertex_array(Some(vao));
             if self.per_buffer_blend {
                 gl.draw_buffers(&[
@@ -1798,7 +1908,7 @@ impl Glide {
             } else {
                 gl.draw_buffers(&[glow::COLOR_ATTACHMENT0, glow::COLOR_ATTACHMENT1]);
             }
-            let u = &self.uniforms;
+            let u = if lean { &self.lean.uniforms } else { &self.uniforms };
             gl.uniform_2_f32(u.space.as_ref(), self.space.0 as f32, self.space.1 as f32);
             let p = &self.projection;
             gl.uniform_2_f32(u.proj_centre.as_ref(), p.centre[0], p.centre[1]);
@@ -1808,14 +1918,26 @@ impl Glide {
             gl.uniform_1_f32(u.proj_near.as_ref(), p.near);
             let flip = if self.lower_left { self.space.1 as f32 } else { 0.0 };
             gl.uniform_1_f32(u.flip_h.as_ref(), flip);
-            if !self.lights_sent {
-                let l = &self.lights;
-                gl.uniform_4_f32_slice(u.light_k.as_ref(), &l.k);
-                gl.uniform_1_i32(u.cone_count.as_ref(), l.cones.len() as i32);
-                if !l.cones.is_empty() {
-                    gl.uniform_4_f32_slice(u.cones.as_ref(), l.cones.as_flattened());
+            if lean {
+                if !self.lean.lights_sent {
+                    let l = &self.lights;
+                    gl.uniform_4_f32_slice(u.light_k.as_ref(), &l.k);
+                    gl.uniform_1_i32(u.cone_count.as_ref(), l.cones.len() as i32);
+                    if !l.cones.is_empty() {
+                        gl.uniform_4_f32_slice(u.cones.as_ref(), l.cones.as_flattened());
+                    }
+                    self.lean.lights_sent = true;
                 }
-                self.lights_sent = true;
+                let (buf, tex) = self.lean.words[self.lean.next_words];
+                self.lean.next_words = (self.lean.next_words + 1) % WORDS_RING;
+                gl.bind_buffer(glow::TEXTURE_BUFFER, Some(buf));
+                let words = self.words.as_flattened();
+                let bytes = std::slice::from_raw_parts(words.as_ptr() as *const u8, words.len() * 4);
+                gl.buffer_sub_data_u8_slice(glow::TEXTURE_BUFFER, 0, bytes);
+                gl.bind_buffer(glow::TEXTURE_BUFFER, None);
+                gl.active_texture(glow::TEXTURE3);
+                gl.bind_texture(glow::TEXTURE_BUFFER, Some(tex));
+                gl.uniform_1_i32(u.words.as_ref(), 3);
             }
             let filter = FILTER.load(Ordering::Relaxed);
             let mipmaps = filter != 0 && s.key & 0xff_ffff == 0;
@@ -1998,11 +2120,15 @@ impl Glide {
             );
             let table = s.fog_table.map(|v| v as f32 / 255.0);
             gl.uniform_1_f32_slice(u.fog_table.as_ref(), &table);
-            gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.vbo));
-            let bytes =
-                std::slice::from_raw_parts(self.batch.as_ptr() as *const u8, self.batch.len() * 4);
+            let (vbo, batch, n, mode) = if lean {
+                (self.lean.vbo, &self.batch3, VERTEX_3D, glow::TRIANGLES)
+            } else {
+                (self.vbo, &self.batch, VERTEX, self.batch_mode)
+            };
+            gl.bind_buffer(glow::ARRAY_BUFFER, Some(vbo));
+            let bytes = std::slice::from_raw_parts(batch.as_ptr() as *const u8, batch.len() * 4);
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
-            gl.draw_arrays(self.batch_mode, 0, (self.batch.len() / VERTEX) as i32);
+            gl.draw_arrays(mode, 0, (batch.len() / n) as i32);
             super::stats::draw_call();
             gl.draw_buffers(&[glow::COLOR_ATTACHMENT0]);
             gl.disable(glow::SCISSOR_TEST);
@@ -2012,6 +2138,8 @@ impl Glide {
             gl.color_mask(true, true, true, true);
         }
         self.batch.clear();
+        self.batch3.clear();
+        self.words.clear();
     }
 
     /// Change the state, drawing what was batched with the old one first.
@@ -2033,9 +2161,9 @@ impl Glide {
         lights: Option<&Lights>,
         verts: &[Vertex3],
     ) {
-        if self.batch_mode != glow::TRIANGLES || self.projection != *projection {
+        // one layout a batch: 2D vertices waiting are drawn first
+        if !self.batch.is_empty() || self.projection != *projection {
             self.flush(gl);
-            self.batch_mode = glow::TRIANGLES;
             self.projection = *projection;
         }
         if let Some(l) = lights
@@ -2043,7 +2171,7 @@ impl Glide {
         {
             self.flush(gl);
             self.lights.clone_from(l);
-            self.lights_sent = false;
+            self.lean.lights_sent = false;
         }
         let k = self.constant;
         let ch = |sh: u32| ((k >> sh & 0xff) as f32 / 255.0).to_bits();
@@ -2066,7 +2194,21 @@ impl Glide {
             tex.map_or(0, |t| t.w | t.h << 10) | self.alpha_test.0 << 20 | self.alpha_test.1 << 24,
         ];
         let k = tex.map_or(1.0, |t| t.w.max(t.h) as f32 / 256.0);
-        self.batch.reserve(verts.len() * VERTEX);
+        let words = |lit: u32| {
+            let m = [mode[0], mode[1], mode[2] | lit, mode[3]];
+            [konst[0], konst[1], konst[2], konst[3], m[0], m[1], m[2], m[3]]
+        };
+        // this call's words (unlit and lit: two entries at most) in the batch's table
+        if self.words.len() + 2 > WORDS_MAX {
+            self.flush(gl);
+        }
+        let plain = push_words(&mut self.words, words(0), WORDS_MAX).expect("room made");
+        let lit_draw = if lights.is_some() && verts.iter().any(|v| v.lit) {
+            push_words(&mut self.words, words(MODE_LIT), WORDS_MAX).expect("room made")
+        } else {
+            plain
+        };
+        self.batch3.reserve(verts.len() * VERTEX_3D);
         for t in verts.chunks_exact(3) {
             let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
             for v in t {
@@ -2076,8 +2218,8 @@ impl Glide {
             let b = b.map(f32::to_bits);
             for v in t {
                 let f = f32::to_bits;
-                let lit = if v.lit && lights.is_some() { MODE_LIT } else { 0 };
-                let vertex: [u32; VERTEX] = [
+                let draw = if v.lit { lit_draw } else { plain };
+                let vertex: [u32; VERTEX_3D] = [
                     f(v.pos[0]),
                     f(v.pos[1]),
                     f(v.pos[2]),
@@ -2087,23 +2229,14 @@ impl Glide {
                     f(v.rgba[3]),
                     f(v.st[0] * k),
                     f(v.st[1] * k),
-                    f(1.0),
-                    konst[0],
-                    konst[1],
-                    konst[2],
-                    konst[3],
-                    mode[0],
-                    mode[1],
-                    mode[2] | lit,
-                    mode[3],
                     b[0],
                     b[1],
                     b[2],
                     b[3],
-                    0,
                     f(1.0 / v.pos[2]),
+                    draw,
                 ];
-                self.batch.extend_from_slice(&vertex);
+                self.batch3.extend_from_slice(&vertex);
             }
         }
     }
@@ -2120,7 +2253,8 @@ impl Glide {
                 return;
             }
         }
-        if mode != self.batch_mode {
+        // one layout a batch: camera-space vertices waiting are drawn first
+        if mode != self.batch_mode || !self.batch3.is_empty() {
             self.flush(gl);
             self.batch_mode = mode;
         }
@@ -2770,7 +2904,7 @@ impl Glide {
             return;
         };
         let Some((r0, r1)) = t.pending else { return };
-        if !self.batch.is_empty() {
+        if !self.batch.is_empty() || !self.batch3.is_empty() {
             self.flush(gl);
         }
         let t = self.textures.get_mut(&addr).unwrap();
@@ -3968,7 +4102,35 @@ pub fn proc_address(name: &str) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::half;
+    use super::{half, push_words};
+
+    #[test]
+    fn same_words_share_entry() {
+        let mut t = Vec::new();
+        let w = [1, 2, 3, 4, 5, 6, 7, 8];
+        assert_eq!(push_words(&mut t, w, 16), Some(0));
+        assert_eq!(push_words(&mut t, w, 16), Some(0));
+        assert_eq!(t.len(), 1);
+    }
+
+    #[test]
+    fn new_words_new_entry() {
+        let mut t = Vec::new();
+        push_words(&mut t, [1; 8], 16);
+        assert_eq!(push_words(&mut t, [2; 8], 16), Some(1));
+        assert_eq!(t.len(), 2);
+    }
+
+    #[test]
+    fn table_full_flushes() {
+        let mut t = Vec::new();
+        push_words(&mut t, [1; 8], 2);
+        push_words(&mut t, [2; 8], 2);
+        assert_eq!(push_words(&mut t, [3; 8], 2), None);
+        // the last entry still shared when full
+        assert_eq!(push_words(&mut t, [2; 8], 2), Some(1));
+        assert_eq!(t.len(), 2);
+    }
 
     #[test]
     fn half_averages_boxes() {
