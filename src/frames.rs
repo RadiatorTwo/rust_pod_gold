@@ -124,6 +124,11 @@ fn racing() -> Option<(Instant, u64, u32)> {
         .filter(|(t, _, _)| t.elapsed() < Duration::from_millis(250))
 }
 
+/// Whether a race runs (its logic at a fixed rate: pictures need no smallest time apart).
+pub fn in_race() -> bool {
+    racing().is_some()
+}
+
 /// Whether the time step (0x4b0554) was called by the race loop (`c` at its entry).
 pub fn is_race_step(c: &Cpu) -> bool {
     mem().rd32(c.r[ESP]) == RACE_STEP_RETURN.at()
