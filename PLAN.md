@@ -24,7 +24,8 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   `gpu_mesh`, transform_row 0x4db803 in Rust (bit-exact: 112 M rows compared), a texture
   chosen again only when it changes. Beltane 2560x1440, same script, cumulative from 23 s:
   HEAD ~750 fps with 1-2 % waiting (CPU-bound), now ~975 fps (the 1000 fps cap) with
-  15-20 % waiting. Not yet checked by the user.
+  15-20 % waiting. User 2026-12-13: frame rate steady, never below 900 fps. The picture
+  (env-mapped polygons, split screen, open horizon) not yet checked.
   Open: the sky dome (F10 "GPU sky", off by default): the whole sky in `sky::draw_band`
   instead of the game's polygons 0x49b088 works but is darker higher up and its texture
   stretched differently than the game's (Roc savestate). The game's record depths on screen
