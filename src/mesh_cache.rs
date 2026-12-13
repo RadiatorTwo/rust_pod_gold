@@ -2,8 +2,8 @@
 //!
 //! `gpu_mesh::draw` walked a mesh's polygon records in guest memory every picture: indices,
 //! normals, flag bytes, the same each time. Here a mesh's polygons are read once into a `Mesh`,
-//! kept by the mesh's address and checked against its header (counts and pointers) at each use:
-//! another mesh in the same memory reads anew. The cache is dropped when a race's clock starts
+//! kept by its triangle and quad records' addresses (the game fills one header in turn for many
+//! meshes) and checked against the header's counts at each use. The cache is dropped when a race's clock starts
 //! anew (`frames::logic_step`), so a header that happens to match is not trusted across races.
 //!
 //! Read every picture, not kept: a polygon's drawn byte (its drawn bit and, for quads, the split
@@ -151,20 +151,27 @@ pub fn read_mesh(m: &impl Mem, mesh: u32) -> Mesh {
     Mesh { header, faces }
 }
 
-/// The cached mesh at `mesh` in `cache`, read anew when missing or its header changed.
-pub fn get_in(m: &impl Mem, cache: &mut HashMap<u32, Rc<Mesh>>, mesh: u32) -> Rc<Mesh> {
-    let header = Header::read(m, mesh);
-    match cache.get(&mesh) {
-        Some(c) if c.header == header => c.clone(),
+/// Cached meshes by their triangle and quad records' addresses: the game fills one header in
+/// turn for many meshes (0x11b6b1c, a sector's objects), so its address names none of them.
+pub type Cache = HashMap<(u32, u32), Rc<Mesh>>;
+
+/// The mesh whose header is at `mesh`, from `cache`; read anew when missing or its counts
+/// changed.
+pub fn get_in(m: &impl Mem, cache: &mut Cache, mesh: u32) -> Rc<Mesh> {
+    let h = Header::read(m, mesh);
+    let same = |c: &Header| (c.count, c.tri_count, c.quad_count) == (h.count, h.tri_count, h.quad_count);
+    match cache.get(&(h.tris, h.quads)) {
+        Some(c) if same(&c.header) => c.clone(),
         _ => {
             let c = Rc::new(read_mesh(m, mesh));
-            cache.insert(mesh, c.clone());
+            cache.insert((h.tris, h.quads), c.clone());
             c
         }
     }
 }
 
 /// The first field in which two readings of a face differ.
+#[cfg(any(feature = "cheats", test))]
 fn differs(a: &Face, b: &Face) -> Option<&'static str> {
     [
         (a.idx != b.idx || a.n != b.n, "indices"),
@@ -184,13 +191,14 @@ fn differs(a: &Face, b: &Face) -> Option<&'static str> {
 pub fn check(mesh: u32, cached: &Mesh) {
     use std::collections::HashSet;
     use std::sync::Mutex;
-    static SEEN: Mutex<Option<HashSet<(u32, &'static str)>>> = Mutex::new(None);
+    static SEEN: Mutex<Option<HashSet<((u32, u32), &'static str)>>> = Mutex::new(None);
+    let records = (cached.header.tris, cached.header.quads);
     let fresh = read_mesh(&Guest, mesh);
     let mut seen = SEEN.lock().unwrap();
     let seen = seen.get_or_insert_with(HashSet::new);
     for (k, (a, b)) in cached.faces.iter().zip(&fresh.faces).enumerate() {
         if let Some(field) = differs(a, b)
-            && seen.insert((mesh, field))
+            && seen.insert((records, field))
         {
             eprintln!("mesh cache: {mesh:#x} face {k} {field} differs ({a:?} now {b:?})");
         }
@@ -198,7 +206,7 @@ pub fn check(mesh: u32, cached: &Mesh) {
 }
 
 thread_local! {
-    static CACHE: std::cell::RefCell<HashMap<u32, Rc<Mesh>>> = std::cell::RefCell::new(HashMap::new());
+    static CACHE: std::cell::RefCell<Cache> = std::cell::RefCell::new(HashMap::new());
 }
 
 /// The game's mesh at `mesh` (an `Rc`: drawing it may draw another mesh, which uses the cache
@@ -207,9 +215,14 @@ pub fn get(mesh: u32) -> Rc<Mesh> {
     CACHE.with_borrow_mut(|c| get_in(&Guest, c, mesh))
 }
 
-/// Forget every mesh (a race's clock started anew).
+/// Forget every mesh of `cache`.
+fn clear_in(cache: &mut Cache) {
+    cache.clear();
+}
+
+/// Forget every mesh (a race's clock started anew: memory may hold other meshes now).
 pub fn clear() {
-    CACHE.with_borrow_mut(HashMap::clear);
+    CACHE.with_borrow_mut(clear_in);
 }
 
 #[cfg(test)]
@@ -328,6 +341,35 @@ mod tests {
         f.w32(TRIS, 9);
         let b = get_in(&f, &mut cache, MESH);
         assert!(Rc::ptr_eq(&a, &b));
+    }
+
+    #[test]
+    fn scratch_header_keeps_both() {
+        // the game fills one header in turn for different meshes (0x11b6b1c): each mesh's
+        // polygons are kept by their own records, not by the header's address
+        let f = mesh();
+        let mut cache = HashMap::new();
+        let a = get_in(&f, &mut cache, MESH);
+        f.w32(MESH + 0x14, TRIS + 0x100);
+        f.w32(MESH + 0x18, QUADS + 0x100);
+        let b = get_in(&f, &mut cache, MESH);
+        f.w32(MESH + 0x14, TRIS);
+        f.w32(MESH + 0x18, QUADS);
+        assert!(Rc::ptr_eq(&a, &get_in(&f, &mut cache, MESH)));
+        assert!(!Rc::ptr_eq(&a, &b));
+    }
+
+    #[test]
+    fn cleared_on_reset() {
+        // another mesh in the same memory with the same header (a new race): only a cleared
+        // cache sees it
+        let f = mesh();
+        let mut cache = HashMap::new();
+        get_in(&f, &mut cache, MESH);
+        f.w32(TRIS + 0x10, 1);
+        assert_eq!(get_in(&f, &mut cache, MESH).faces[0].colour, 0x00ff_8000);
+        clear_in(&mut cache);
+        assert_eq!(get_in(&f, &mut cache, MESH).faces[0].colour, 1);
     }
 
     #[test]

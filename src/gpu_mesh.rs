@@ -24,6 +24,8 @@ use win32::platform::setting::Setting;
 use win32::platform::tween::call_regs;
 use win32::platform::{alloc, guest_call, mem};
 
+use crate::mesh_cache::{self, Face};
+
 /// Meshes projected by the GPU (off: the game's own path, `subpixel.rs`).
 pub static GPU_GEOMETRY: Setting = Setting::new("GpuGeometry", "GPU_GEOMETRY", true);
 /// The cone lights added by the vertex shader (off: the game's light step on the CPU).
@@ -227,21 +229,6 @@ struct Draw {
     texture: Option<u32>,
 }
 
-/// A polygon of the mesh: its vertices (3 or 4), the record's fields.
-struct Polygon {
-    at: u32,
-    idx: [usize; 4],
-    n: usize,
-    /// the normal(s) for the back-face test: the whole polygon's, or (split) each half's
-    normal: u32,
-    halves: Option<[u32; 2]>,
-    uv: u32,
-    colour: u32,
-    flags: u32,
-    b: u8,
-    quad: bool,
-}
-
 impl Draw {
     fn flush(&mut self) {
         if !self.tris.is_empty() {
@@ -260,12 +247,12 @@ impl Draw {
 
     /// Whether the face is turned away: its normal (16.16) against the way from the camera
     /// to its first vertex, in the mesh's space.
-    fn turned_away(&self, normal: u32, first: usize) -> bool {
+    fn turned_away(&self, normal: [i32; 3], first: usize) -> bool {
         let verts = mem().rd32(self.mesh + 0xc);
         let p: [f64; 3] = std::array::from_fn(|k| {
             rd_i32(verts + 12 * first as u32 + 4 * k as u32) as f64 / 65536.0 - self.camera[k]
         });
-        let n: [f64; 3] = std::array::from_fn(|k| rd_i32(normal + 4 * k as u32) as f64);
+        let n = normal.map(f64::from);
         n[0] * p[0] + n[1] * p[1] + n[2] * p[2] > 0.0
     }
 
@@ -275,19 +262,21 @@ impl Draw {
         idx.iter().any(|&i| z(i) <= self.view_depth) && idx.iter().any(|&i| z(i) > self.near)
     }
 
-    fn polygon(&mut self, c: &mut Cpu, p: &Polygon) {
+    /// Polygon `p`, its halves on their own when `split` (a quad not flat).
+    fn polygon(&mut self, c: &mut Cpu, p: &Face, split: bool) {
         let idx = &p.idx[..p.n];
         if !self.seen(idx) {
             return;
         }
         // the faces drawn (vertices, count, turned away), each half on its own when split
         let i = p.idx;
+        let h = p.halves.filter(|_| split);
         let halves = [
-            ([i[0], i[1], i[2], 0], 3, p.halves.map_or(0, |h| h[0])),
-            ([i[0], i[2], i[3], 0], 3, p.halves.map_or(0, |h| h[1])),
+            ([i[0], i[1], i[2], 0], 3, h.map_or([0; 3], |h| h[0])),
+            ([i[0], i[2], i[3], 0], 3, h.map_or([0; 3], |h| h[1])),
         ];
         let whole = [(p.idx, p.n, p.normal)];
-        let candidates: &[([usize; 4], usize, u32)] = if p.halves.is_some() { &halves } else { &whole };
+        let candidates: &[([usize; 4], usize, [i32; 3])] = if h.is_some() { &halves } else { &whole };
         let mut faces = [([0; 4], 0, false); 2];
         let mut n = 0;
         for &(f, count, normal) in candidates {
@@ -301,7 +290,7 @@ impl Draw {
     }
 
     /// The polygon's faces (fans of its vertices), Glide's state set for it first.
-    fn faces(&mut self, c: &mut Cpu, p: &Polygon, faces: &[([usize; 4], usize, bool)]) {
+    fn faces(&mut self, c: &mut Cpu, p: &Face, faces: &[([usize; 4], usize, bool)]) {
         let m = mem();
         let Some(&(_, _, first_away)) = faces.first() else {
             return;
@@ -613,60 +602,25 @@ fn draw(c: &mut Cpu, mesh: u32, camera: u32, mode: u8, way: Way) {
         texture: None,
     };
     let only_mode_8 = |b: u8| b != 0 && mode != 8;
-    // the triangles (0x492838)
-    let tris = m.rd32(mesh + 0x14);
-    let tri_count = if way.triangles { rd_i16(mesh + 2).max(0) as u32 } else { 0 };
-    for t in 0..tri_count {
-        let at = tris + 0x28 * t;
-        if m.rd8(at + 0x1c) & 1 == 0 || only_mode_8(m.rd8(at + 0x1f)) {
+    // the triangles (0x492838), then the quads (0x493160 / 0x491e34): split in two when not
+    // flat (drawn byte bit 4); read once (`mesh_cache`) or, with the setting off, every picture
+    let polygons = if mesh_cache::MESH_CACHE.get() {
+        let p = mesh_cache::get(mesh);
+        #[cfg(feature = "cheats")]
+        mesh_cache::check(mesh, &p);
+        p
+    } else {
+        std::rc::Rc::new(mesh_cache::read_mesh(&mesh_cache::Guest, mesh))
+    };
+    for p in &polygons.faces {
+        if !p.quad && !way.triangles {
             continue;
         }
-        let b = m.rd8(at + 0x1b);
-        d.polygon(
-            c,
-            &Polygon {
-                at,
-                idx: [
-                    rd_i16(at + 0x14) as usize,
-                    rd_i16(at + 0x16) as usize,
-                    rd_i16(at + 0x18) as usize,
-                    0,
-                ],
-                n: 3,
-                normal: at,
-                halves: None,
-                uv: m.rd32(at + 0xc),
-                colour: m.rd32(at + 0x10),
-                flags: (b & 3) as u32 | m.rd8(at + 0x1a) as u32,
-                b,
-                quad: false,
-            },
-        );
-    }
-    // the quads (0x493160 / 0x491e34): split in two when not flat (+0x36 bit 4)
-    let quads = m.rd32(mesh + 0x18);
-    for q in 0..rd_i16(mesh + 4).max(0) as u32 {
-        let at = quads + 0x44 * q;
-        let drawn = m.rd8(at + 0x36);
-        if drawn & 1 == 0 || only_mode_8(m.rd8(at + 0x39)) {
+        let drawn = m.rd8(p.drawn_at);
+        if drawn & 1 == 0 || only_mode_8(m.rd8(p.mode8_at)) {
             continue;
         }
-        let b = m.rd8(at + 0x35);
-        d.polygon(
-            c,
-            &Polygon {
-                at,
-                idx: std::array::from_fn(|k| rd_i16(at + 0x2c + 2 * k as u32) as usize),
-                n: 4,
-                normal: at,
-                halves: (drawn & 0x10 != 0).then_some([at + 0xc, at + 0x18]),
-                uv: m.rd32(at + 0x24),
-                colour: m.rd32(at + 0x28),
-                flags: (b & 3) as u32 | m.rd8(at + 0x34) as u32,
-                b,
-                quad: true,
-            },
-        );
+        d.polygon(c, p, drawn & 0x10 != 0);
     }
     d.flush();
     bufs.tris = d.tris;
