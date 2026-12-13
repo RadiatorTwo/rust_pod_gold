@@ -142,6 +142,15 @@ pub fn on_main() -> bool {
     IS.with(|m| *m)
 }
 
+/// `with_host` unless the host is in use further up this thread's stack (a menu's text asking
+/// for the display while the menu is drawn): then None.
+fn try_with_host<R>(f: impl FnOnce(&mut Host) -> R) -> Option<R> {
+    if HOST.with(|h| h.try_borrow_mut().is_err()) {
+        return None;
+    }
+    Some(with_host(f))
+}
+
 fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> R {
     HOST.with(|h| {
         let mut h = h.borrow_mut();
@@ -1101,7 +1110,7 @@ fn display() -> (Option<f64>, bool) {
     } else if !on_main() {
         return (None, false);
     }
-    let (hz, main) = with_host(|h| {
+    let looked = try_with_host(|h| {
         let Some(w) = h.app.window.as_ref() else {
             return (None, false);
         };
@@ -1109,6 +1118,10 @@ fn display() -> (Option<f64>, bool) {
         let main = m.is_some() && m == w.primary_monitor();
         (m.and_then(|m| m.refresh_rate_millihertz()), main)
     });
+    // the host busy (asked from inside a menu): the last value
+    let Some((hz, main)) = looked else {
+        return last.map_or((None, false), |(_, hz, main)| (hz, main));
+    };
     let hz = hz.filter(|&mhz| mhz >= 20_000).map(|mhz| mhz as f64 / 1000.0);
     if last.is_none_or(|(_, old, was)| old != hz || was != main) {
         log!(
