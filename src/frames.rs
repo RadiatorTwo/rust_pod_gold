@@ -165,7 +165,6 @@ pub fn logic_step(picture: impl FnMut()) -> u32 {
     if last.is_none_or(|(_, _, r)| r != rate) {
         logic.reset();
         crate::pictures::forget();
-        crate::mesh_cache::clear();
     }
     let (n, _) = logic.frame(picture, &PACER, period);
     let prev = match last {

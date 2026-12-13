@@ -40,9 +40,12 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   (`mesh_cache.rs`, F10 "Mesh cache", keyed by the records' addresses: header 0x11b6b1c is
   filled in turn for many meshes) ~0.5 %, within the noise. Reading the records was not the
   cost: `gpu_mesh::draw` with `polygon`/`faces` inlined ~12 % is per-polygon and per-vertex
-  work. User: keep the cache as the base of stage B2. Next: measure line by line where those
-  12 % go, then design B2 (vertices kept on the GPU per mesh). The check build's races on every
-  track (`mesh cache:` log lines) wait for B2. A/B method: race.ps1/ab.ps1 style runs, builds
+  work. The cache is removed again: the game rewrites polygon records under an unchanged
+  header (a pool of one-quad meshes, the tyre marks, stride 0x1828, filled after their first
+  drawing: their quads went across the track; texture-place pointers [quad+0x24] switched
+  between buffers), and a cache trusting the counts drew stale records. B2 must read or check
+  every record a picture, or know which meshes are static. Next: measure line by line where
+  those 12 % go, then design B2 (vertices kept on the GPU per mesh). A/B method: race.ps1/ab.ps1 style runs, builds
   with `/MAP` into target_map (new) and target_base (old, from a worktree), symbolised.
 
 - Ideas from open-pod (docs/open-pod.md): the panorama's top and bottom fading out, lines at

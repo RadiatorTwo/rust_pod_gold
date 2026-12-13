@@ -59,12 +59,6 @@ pub fn pages() -> Vec<Page> {
                     |on| crate::gpu_mesh::LIGHT_IN_SHADER.set(on),
                 ),
                 Row::on_off(
-                    "Mesh cache",
-                    "With GPU geometry each mesh's polygons are read once (faster). Off: read from the game's memory every picture",
-                    || crate::mesh_cache::MESH_CACHE.get(),
-                    |on| crate::mesh_cache::MESH_CACHE.set(on),
-                ),
-                Row::on_off(
                     "GPU sky",
                     "Experimental: with GPU geometry the whole sky is one dome on the GPU (faster; its light and texture not yet the game's). Off: the game's sky polygons",
                     || crate::sky::GPU_SKY.get(),
