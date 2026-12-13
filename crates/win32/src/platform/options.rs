@@ -299,6 +299,22 @@ pub fn steam_input() -> Row {
     )
 }
 
+/// Player p's pad vibrates (0 or 1; the game says when, `dinput::rumble`).
+pub fn vibration(player: usize) -> Row {
+    let player = player.min(1);
+    Row::on_off(
+        ["Player 1 Vibration", "Player 2 Vibration"][player],
+        "The gamepad's motors",
+        move || super::dinput::VIBRATION[player].get(),
+        move |on| {
+            super::dinput::VIBRATION[player].set(on);
+            if !on {
+                super::dinput::rumble(player, 0, 0);
+            }
+        },
+    )
+}
+
 /// The first two pads change places (`dinput::SWAP_PADS`).
 pub fn swap_pads() -> Row {
     Row::on_off(
