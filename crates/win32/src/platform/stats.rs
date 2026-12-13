@@ -12,6 +12,7 @@
 //! Redrawn 60 times a second; not in <PREFIX>_SHOT's pictures.
 use super::dialog::draw::glyph;
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -86,11 +87,21 @@ static STATS: Mutex<Stats> = Mutex::new(Stats {
     drawn: None,
 });
 
+/// Draw calls and pictures since the last `summary`.
+static DRAWS: AtomicU64 = AtomicU64::new(0);
+static PICTURES: AtomicU64 = AtomicU64::new(0);
+
+/// A draw call was made (Glide's batches).
+pub fn draw_call() {
+    DRAWS.fetch_add(1, Ordering::Relaxed);
+}
+
 /// A new picture is shown now.
 pub fn picture() {
     if !on() {
         return;
     }
+    PICTURES.fetch_add(1, Ordering::Relaxed);
     let s = &mut *STATS.lock().unwrap();
     let now = Instant::now();
     let start = *s.start.get_or_insert(now);
@@ -121,8 +132,10 @@ pub fn picture() {
     }
 }
 
-/// The last second's frames a second, mean and longest frame time (the sampler's log).
+/// The last second's frames a second, mean and longest frame time, and the draw calls a
+/// picture since the last summary (the sampler's log).
 pub fn summary() -> String {
+    let (draws, pictures) = (DRAWS.swap(0, Ordering::Relaxed), PICTURES.swap(0, Ordering::Relaxed));
     let s = STATS.lock().unwrap();
     let n = s.times.len();
     if n == 0 {
@@ -130,10 +143,11 @@ pub fn summary() -> String {
     }
     let long = s.times.iter().copied().fold(0.0, f32::max);
     format!(
-        "{:.0} fps, {:.2} ms mean, {:.2} ms longest",
+        "{:.0} fps, {:.2} ms mean, {:.2} ms longest, {:.0} draws/frame",
         n as f32 * 1000.0 / s.total.max(1.0),
         s.total / n as f32,
-        long
+        long,
+        draws as f64 / pictures.max(1) as f64
     )
 }
 

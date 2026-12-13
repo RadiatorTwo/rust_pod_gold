@@ -2003,6 +2003,7 @@ impl Glide {
                 std::slice::from_raw_parts(self.batch.as_ptr() as *const u8, self.batch.len() * 4);
             gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, bytes, glow::STREAM_DRAW);
             gl.draw_arrays(self.batch_mode, 0, (self.batch.len() / VERTEX) as i32);
+            super::stats::draw_call();
             gl.draw_buffers(&[glow::COLOR_ATTACHMENT0]);
             gl.disable(glow::SCISSOR_TEST);
             gl.disable(glow::BLEND);
