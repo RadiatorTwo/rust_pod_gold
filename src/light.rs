@@ -84,6 +84,66 @@ fn cone(rec: u32, p: [i32; 3], k: (f64, f64, f64)) -> (u32, Option<f64>) {
     (y.to_bits() as u32, Some(y))
 }
 
+/// The lights shining on every lit point (records, count), camera space: the cars' and the
+/// like (empty on Beltane).
+pub const GLOBAL_LIGHTS: Us = Us(0x4fc99c);
+
+/// The cones of light lists (each: records, count) for the vertex shader (`glide::Lights`)
+/// into `out`; false when a light is not a cone, a cone would darken, or there are too many.
+pub fn shader_cones(lists: &[u32], out: &mut Vec<[f32; 16]>) -> bool {
+    let m = mem();
+    out.clear();
+    let k_scale = rd_f64(K_SCALE.at());
+    // 0x4dabf8 rounds by adding 1.5 * 2^52: its low dword is then the whole number
+    if rd_f64(K_ROUND.at()) != 6755399441055744.0 {
+        return false;
+    }
+    let cone_at = CONE.at();
+    for &list in lists {
+        let (records, n) = (m.rd32(list), m.rd32(list + 4));
+        for r in 0..n {
+            let rec = records + r * RECORD;
+            if m.rd32(rec + CALL) != cone_at || out.len() == win32::platform::glide::MAX_CONES {
+                return false;
+            }
+            let o = m.rd32(rec + 8);
+            let i = |a: u32| m.rd32(a) as i32 as f64;
+            let strength = rd_f64(rec + 0x30) * i(rec + 0x10);
+            let width = rd_f64(rec + 0x28);
+            if !(strength >= 0.0) || !width.is_finite() {
+                return false;
+            }
+            // a row per camera unit (the game's are per 1/65536)
+            let row = |a: u32, b: u32, c: u32| [i(o + a), i(o + b), i(o + c)].map(|v| (v * k_scale * 65536.0) as f32);
+            let (u, v, d) = (row(0xc, 0x10, 0x14), row(0x18, 0x1c, 0x20), row(0x24, 0x28, 0x2c));
+            out.push([
+                (i(o) / 65536.0) as f32,
+                (i(o + 4) / 65536.0) as f32,
+                (i(o + 8) / 65536.0) as f32,
+                i(rec + 0xc) as f32,
+                u[0],
+                u[1],
+                u[2],
+                width as f32,
+                v[0],
+                v[1],
+                v[2],
+                strength as f32,
+                d[0],
+                d[1],
+                d[2],
+                0.0,
+            ]);
+        }
+    }
+    true
+}
+
+/// The cones' nearest depth (0x4dabf8's).
+pub fn k_near() -> f64 {
+    rd_f64(K_NEAR.at())
+}
+
 pub fn light_sum(c: &mut Cpu) {
     let m = mem();
     let (list, point, sum) = (c.r[ESI], c.r[EDI], c.r[ECX]);

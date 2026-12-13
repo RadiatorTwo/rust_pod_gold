@@ -52,6 +52,18 @@ pub fn pages() -> Vec<Page> {
                     || crate::gpu_mesh::GPU_GEOMETRY.get(),
                     |on| crate::gpu_mesh::GPU_GEOMETRY.set(on),
                 ),
+                Row::on_off(
+                    "GPU light",
+                    "With GPU geometry the GPU adds the track's cone lights (faster). Off: the game's light on the CPU",
+                    || crate::gpu_mesh::LIGHT_IN_SHADER.get(),
+                    |on| crate::gpu_mesh::LIGHT_IN_SHADER.set(on),
+                ),
+                Row::on_off(
+                    "GPU sky",
+                    "Experimental: with GPU geometry the whole sky is one dome on the GPU (faster; its light and texture not yet the game's). Off: the game's sky polygons",
+                    || crate::sky::GPU_SKY.get(),
+                    |on| crate::sky::GPU_SKY.set(on),
+                ),
                 crate::upright::option(),
                 Row::on_off(
                     "Sky to the horizon",

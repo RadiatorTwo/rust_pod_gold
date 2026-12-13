@@ -322,6 +322,9 @@ struct Glide {
     batch_mode: u32,
     /// the projection of the camera-space vertices batched (`add_3d`)
     projection: Projection,
+    /// the light of the lit camera-space vertices batched, and whether the shader has it
+    lights: Lights,
+    lights_sent: bool,
     gamma: f32,
     /// the depth buffer of `color` (its storage follows the target's size)
     depth_rb: glow::Renderbuffer,
@@ -455,6 +458,29 @@ pub struct Vertex3 {
     pub pos: [f32; 3],
     pub rgba: [f32; 4],
     pub st: [f32; 2],
+    /// lit by the vertex shader (`Lights`): rgba[0] holds the light value before the cones
+    pub lit: bool,
+}
+
+/// Mode bit (the third mode word) of a vertex lit by the vertex shader (`Lights`).
+const MODE_LIT: u32 = 1 << 5;
+
+/// The most cone lights of one `Lights`.
+pub const MAX_CONES: usize = 32;
+
+/// The light of camera-space vertices marked `lit`, worked out by the vertex shader as POD's
+/// 0x425e88 does on the CPU: the vertex's light value before the cones, each cone's part added
+/// (as 0x4dabf8 gives it), limited as the light step does, then turned into the fill's colour
+/// (0x486ca4's bands).
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Lights {
+    /// the cones' nearest depth; the limit's kind (1: halved, at most 0x1fff, `offset` added;
+    /// 0: 0..=0x3ffe); `offset`; the bands' ramp scale
+    pub k: [f32; 4],
+    /// per cone: its place (camera space, units) and reach; its u row and the cone's width
+    /// factor; its v row and its strength; its depth row (the rows scaled to the game's depth
+    /// units per camera unit)
+    pub cones: Vec<[f32; 16]>,
 }
 
 /// A number for the calling thread (asked at every Glide call: thread::current() cost).
@@ -476,6 +502,10 @@ uniform vec2 proj_origin;
 uniform vec2 proj_step;
 uniform float proj_near;
 uniform float flip_h;
+// lit camera-space vertices (mode bit 5): see `Lights`
+uniform vec4 cones[128];
+uniform int cone_count;
+uniform vec4 light_k;
 layout(location = 0) in vec3 pos;
 layout(location = 1) in vec4 col;
 layout(location = 2) in vec3 tc;
@@ -490,8 +520,48 @@ noperspective out vec2 depth;
 flat out vec4 konst;
 flat out uvec4 vmode;
 flat out vec4 st_box;
+// a cone's part of the light at camera-space place p (0x4dabf8)
+int cone(int i, vec3 p) {
+    vec4 a = cones[4 * i], u = cones[4 * i + 1], v = cones[4 * i + 2], e = cones[4 * i + 3];
+    vec3 d = p - a.xyz;
+    float depth = dot(e.xyz, d);
+    if (!(a.w > depth) || light_k.x >= depth) return 0;
+    float x = dot(u.xyz, d), y = dot(v.xyz, d);
+    float w = depth * depth * u.w - x * x;
+    float y2 = y * y;
+    if (y2 >= w) return 0;
+    return int(round((w - y2) * v.w));
+}
+// the fill's colour of a light value (0x486ca4): darkening bands (black, alpha the light),
+// brightening bands (grey), the coloured bands of baked light
+vec4 band(int light) {
+    int l = light & 0x7f80;
+    float dark = float((l >> 4) & 0xff), grey = float((l >> 5) & 0x7f);
+    float k = light_k.w;
+    if (l < 0x1000 || (l >= 0x2000 && l < 0x3000) || (l >= 0x4000 && l < 0x5000))
+        return vec4(0.0, 0.0, 0.0, dark);
+    if (l < 0x6000) return vec4(grey, grey, grey, 255.0);
+    if (l < 0x7480) return vec4(0.0, 0.0, float(l - 0x7100) * k, 255.0);
+    if (l < 0x7800) { float r = float(l - 0x7480) * k; return vec4(r, r, 0.0, 255.0); }
+    if (l < 0x7b80) return vec4(float(l - 0x7800) * k, 0.0, 0.0, 255.0);
+    if (l < 0x7f00) return vec4(0.0, float(l - 0x7b80) * k, 0.0, 255.0);
+    return vec4(dark, dark, dark, 255.0);
+}
+// the light step's sum and limit (0x425e88), from the value it gives without the cones
+int light(int given, vec3 p) {
+    bool halved = light_k.y != 0.0;
+    int offset = int(light_k.z);
+    int sum = halved ? (given - offset) * 2 : given;
+    for (int i = 0; i < cone_count; i++) sum += cone(i, p);
+    if (halved) {
+        int v = sum >> 1;
+        return v > 0x1fff ? 0x1fff + offset : (v < 0 ? offset : v + offset);
+    }
+    return clamp(sum, 0, 0x3ffe);
+}
 void main() {
     vcol = col / 255.0;
+    if ((mode.z & 32u) != 0u) vcol = band(light(int(col.r), pos)) / 255.0;
     konst = kc;
     st_box = box;
     vmode = mode;
@@ -809,6 +879,9 @@ struct Uniforms {
     proj_step: Option<glow::UniformLocation>,
     proj_near: Option<glow::UniformLocation>,
     flip_h: Option<glow::UniformLocation>,
+    cones: Option<glow::UniformLocation>,
+    cone_count: Option<glow::UniformLocation>,
+    light_k: Option<glow::UniformLocation>,
 }
 
 impl Uniforms {
@@ -839,6 +912,9 @@ impl Uniforms {
             proj_step: u("proj_step"),
             proj_near: u("proj_near"),
             flip_h: u("flip_h"),
+            cones: u("cones"),
+            cone_count: u("cone_count"),
+            light_k: u("light_k"),
         }
     }
 }
@@ -1313,6 +1389,8 @@ impl Glide {
                 batch: Vec::new(),
                 batch_mode: glow::TRIANGLES,
                 projection: Projection::default(),
+                lights: Lights::default(),
+                lights_sent: false,
                 gamma: 1.0,
                 depth_rb,
                 cull: 0,
@@ -1730,6 +1808,15 @@ impl Glide {
             gl.uniform_1_f32(u.proj_near.as_ref(), p.near);
             let flip = if self.lower_left { self.space.1 as f32 } else { 0.0 };
             gl.uniform_1_f32(u.flip_h.as_ref(), flip);
+            if !self.lights_sent {
+                let l = &self.lights;
+                gl.uniform_4_f32_slice(u.light_k.as_ref(), &l.k);
+                gl.uniform_1_i32(u.cone_count.as_ref(), l.cones.len() as i32);
+                if !l.cones.is_empty() {
+                    gl.uniform_4_f32_slice(u.cones.as_ref(), l.cones.as_flattened());
+                }
+                self.lights_sent = true;
+            }
             let filter = FILTER.load(Ordering::Relaxed);
             let mipmaps = filter != 0 && s.key & 0xff_ffff == 0;
             gl.uniform_1_i32(u.mipmaps.as_ref(), mipmaps as i32);
@@ -1938,11 +2025,24 @@ impl Glide {
 
     /// Add triangles of camera-space vertices (three each), projected by `projection`, drawn
     /// with the state set as for grDrawTriangle. No culling: the caller decides which faces.
-    fn add_3d(&mut self, gl: &glow::Context, projection: &Projection, verts: &[Vertex3]) {
+    fn add_3d(
+        &mut self,
+        gl: &glow::Context,
+        projection: &Projection,
+        lights: Option<&Lights>,
+        verts: &[Vertex3],
+    ) {
         if self.batch_mode != glow::TRIANGLES || self.projection != *projection {
             self.flush(gl);
             self.batch_mode = glow::TRIANGLES;
             self.projection = *projection;
+        }
+        if let Some(l) = lights
+            && *l != self.lights
+        {
+            self.flush(gl);
+            self.lights.clone_from(l);
+            self.lights_sent = false;
         }
         let k = self.constant;
         let ch = |sh: u32| ((k >> sh & 0xff) as f32 / 255.0).to_bits();
@@ -1975,6 +2075,7 @@ impl Glide {
             let b = b.map(f32::to_bits);
             for v in t {
                 let f = f32::to_bits;
+                let lit = if v.lit && lights.is_some() { MODE_LIT } else { 0 };
                 let vertex: [u32; VERTEX] = [
                     f(v.pos[0]),
                     f(v.pos[1]),
@@ -1992,7 +2093,7 @@ impl Glide {
                     konst[3],
                     mode[0],
                     mode[1],
-                    mode[2],
+                    mode[2] | lit,
                     mode[3],
                     b[0],
                     b[1],
@@ -3255,7 +3356,12 @@ pub fn draw_image(rect: [f32; 4], size: (u32, u32), rgba: &[u8], (r0, r1): (i32,
 /// Triangles of camera-space vertices (three each), drawn with the state the game set and
 /// projected on the GPU (see `Projection`). The caller culls back faces.
 pub fn draw_3d(projection: &Projection, verts: &[Vertex3]) {
-    with(|g, gl| g.add_3d(gl, projection, verts));
+    with(|g, gl| g.add_3d(gl, projection, None, verts));
+}
+
+/// `draw_3d`, the vertices marked `lit` lit by the vertex shader with `lights`.
+pub fn draw_3d_lit(projection: &Projection, lights: &Lights, verts: &[Vertex3]) {
+    with(|g, gl| g.add_3d(gl, projection, Some(lights), verts));
 }
 
 /// Triangles of a port's own (GrVertex at guest addresses, three each), drawn as grDrawTriangle
@@ -3282,7 +3388,7 @@ pub fn draw_blended(verts: &[u32]) {
 
 /// `draw_blended` for camera-space vertices (`draw_3d`).
 pub fn draw_3d_blended(projection: &Projection, verts: &[Vertex3]) {
-    blended(|g, gl| g.add_3d(gl, projection, verts));
+    blended(|g, gl| g.add_3d(gl, projection, None, verts));
 }
 
 fn blended(draw: impl FnOnce(&mut Glide, &glow::Context)) {

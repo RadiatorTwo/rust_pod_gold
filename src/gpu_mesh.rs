@@ -16,16 +16,18 @@
 //! no clipping on the CPU, no lookups. Modes whose fill is another function (shadows 2, the
 //! passes 1, 5..9, 11) and the two-pass trilinear filter ([0x699e62]) stay the game's.
 
-use recomp::rt::{Cpu, EAX, EBX, EDI, EDX, ESI, ESP, call_original};
+use recomp::rt::{Cpu, EAX, EBX, ECX, EDI, EDX, ESI, ESP, call_original};
 use recomp::ver::Us;
 use std::sync::OnceLock;
-use win32::platform::glide::{self, Projection, Vertex3};
+use win32::platform::glide::{self, Lights, Projection, Vertex3};
 use win32::platform::setting::Setting;
 use win32::platform::tween::call_regs;
 use win32::platform::{alloc, guest_call, mem};
 
 /// Meshes projected by the GPU (off: the game's own path, `subpixel.rs`).
 pub static GPU_GEOMETRY: Setting = Setting::new("GpuGeometry", "GPU_GEOMETRY", true);
+/// The cone lights added by the vertex shader (off: the game's light step on the CPU).
+pub static LIGHT_IN_SHADER: Setting = Setting::new("GpuLight", "GPU_LIGHT", true);
 
 /// draw_mesh: eax the mesh, edx the camera, ebx the sector whose lights shine on it.
 pub const DRAW_MESH: Us = Us(0x4267f0);
@@ -36,9 +38,6 @@ const FRUSTUM: Us = Us(0x457c98);
 /// (0x30 bytes: the translation, then the rows for x, y and depth); the translation also into
 /// `TRANSLATION`.
 const MATRIX: Us = Us(0x457b74);
-/// One row of the transform: eax the translation's part, edx the row, esi the vertices, edi
-/// out (16.16), ecx the count.
-const TRANSFORM_ROW: Us = Us(0x4db803);
 const TRANSLATION: Us = Us(0x54634c);
 /// The light step: eax the mesh, edx the camera, ebx the light sector; into `LIGHT`.
 const LIGHT_STEP: Us = Us(0x4267a4);
@@ -59,7 +58,7 @@ const MODE: Us = Us(0x699e68);
 const TRILINEAR: Us = Us(0x699e62);
 const NO_CULL: Us = Us(0x72d638);
 const NEAR: Us = Us(0x546358);
-const VIEW_DEPTH: Us = Us(0x669b74);
+pub const VIEW_DEPTH: Us = Us(0x669b74);
 /// The fill's flags: an environment-mapped polygon, the last state's flags (-1 unknown).
 const ENV_POLYGON: Us = Us(0x6475b0);
 const FILL_STATE: Us = Us(0x5ace1c);
@@ -109,10 +108,15 @@ fn scratch() -> u32 {
     *AT.get_or_init(|| alloc(0x40))
 }
 
-/// The modes whose fill function is 0x486ca4 (the jump table 0x4889e8).
+/// The modes whose fill function is 0x486ca4 (the jump table 0x4889e8), and the shadows'.
 fn handled(mode: u8) -> bool {
-    matches!(mode, 0 | 3 | 4 | 10)
+    matches!(mode, 0 | 3 | 4 | 10 | SHADOW_MODE)
 }
+
+/// The shadows' pass (0x427078, blended ZERO, SRC_ALPHA): its fill 0x487824 sets no state and
+/// gives every vertex alpha 127 (darkened by half), no light, no texture.
+const SHADOW_MODE: u8 = 2;
+const SHADOW_ALPHA: f32 = 127.0;
 
 pub fn draw_mesh(c: &mut Cpu) {
     let m = mem();
@@ -207,6 +211,10 @@ struct Draw {
     mesh: u32,
     /// the light value of each vertex (i32)
     light_values: u32,
+    /// the cones lighting it on the GPU (then the light values are without them)
+    lights: Option<Lights>,
+    /// a shadow (`SHADOW_MODE`)
+    shadow: bool,
     projection: Projection,
     camera: [f64; 3],
     near: i32,
@@ -215,6 +223,8 @@ struct Draw {
     place_scale: f32,
     /// triangles waiting for Glide, all with the state set now
     tris: Vec<Vertex3>,
+    /// the game's texture number chosen last in this mesh
+    texture: Option<u32>,
 }
 
 /// A polygon of the mesh: its vertices (3 or 4), the record's fields.
@@ -235,7 +245,10 @@ struct Polygon {
 impl Draw {
     fn flush(&mut self) {
         if !self.tris.is_empty() {
-            glide::draw_3d(&self.projection, &self.tris);
+            match &self.lights {
+                Some(l) => glide::draw_3d_lit(&self.projection, l, &self.tris),
+                None => glide::draw_3d(&self.projection, &self.tris),
+            }
             self.tris.clear();
         }
     }
@@ -293,6 +306,21 @@ impl Draw {
         let Some(&(_, _, first_away)) = faces.first() else {
             return;
         };
+        if self.shadow {
+            for &(face, n, _) in faces {
+                for k in 1..n - 1 {
+                    for i in [face[0], face[k], face[k + 1]] {
+                        let at = |a: Us| rd_i32(a.at() + 4 * i as u32) as f32 / 65536.0;
+                        self.tris.push(Vertex3 {
+                            pos: [at(XS), at(YS), at(ZS)],
+                            rgba: [0.0, 0.0, 0.0, SHADOW_ALPHA],
+                            ..Vertex3::default()
+                        });
+                    }
+                }
+            }
+            return;
+        }
         let env = p.b & ENV != 0;
         if env {
             self.flush();
@@ -301,15 +329,19 @@ impl Draw {
                 if p.quad { ENV_QUAD } else { ENV_TRIANGLE }.at(),
                 [self.mesh, p.at, 0x100, 0],
             );
+            self.texture = None;
         }
         m.wr8(ENV_POLYGON.at(), env as u8);
         let flags = p.flags | if first_away { BACK } else { 0 };
         let textured = flags & TEXTURED != 0;
         let texture = if textured || env { rd_i16(p.uv) as u32 } else { 0 };
         let ecx = if textured || env { texture } else { p.colour };
-        if textured {
+        // the texture chosen again only when it changes: each choice ended the batch (one
+        // draw a polygon)
+        if textured && self.texture != Some(texture) {
             self.flush();
             call_regs(c, TEXTURE.at(), [texture, 0, 0, ecx]);
+            self.texture = Some(texture);
         }
         let cache = m.rd32(FILL_STATE.at());
         if flags != cache {
@@ -333,10 +365,14 @@ impl Draw {
         }
         let lit = flags & LIT != 0;
         let mapped = textured || env;
+        let shader_lit = lit && self.lights.is_some();
         let vertex = |k: usize, i: usize| -> Vertex3 {
             let at = |a: Us| rd_i32(a.at() + 4 * i as u32) as f32 / 65536.0;
-            let rgba = if lit {
-                band(rd_i32(self.light_values + 4 * i as u32), self.band_scale)
+            let value = || rd_i32(self.light_values + 4 * i as u32);
+            let rgba = if shader_lit {
+                [value() as f32, 0.0, 0.0, 0.0]
+            } else if lit {
+                band(value(), self.band_scale)
             } else {
                 [255.0; 4]
             };
@@ -354,6 +390,7 @@ impl Draw {
                 pos: [at(XS), at(YS), at(ZS)],
                 rgba,
                 st,
+                lit: shader_lit,
             }
         };
         for &(face, n, _) in faces {
@@ -367,6 +404,113 @@ impl Draw {
             }
         }
     }
+}
+
+/// One row of the transform (0x4db803): eax the translation's part, edx the row, esi the
+/// vertices, edi out (16.16), ecx the count; leaves esi and edi past them, ecx 0.
+pub const TRANSFORM_ROW: Us = Us(0x4db803);
+
+pub fn transform_row_hook(c: &mut Cpu) {
+    let n = c.r[ECX];
+    if n != 0 {
+        transform_row(c.r[EAX], c.r[EDX], c.r[ESI], c.r[EDI], n);
+        c.r[ESI] = c.r[ESI].wrapping_add(12 * n);
+        c.r[EDI] = c.r[EDI].wrapping_add(4 * n);
+        c.r[ECX] = 0;
+    }
+    c.r[ESP] += 4;
+}
+
+/// 0x4db803's scratch dword (left at 0x10000) and its rounding constant (a double).
+const ROW_SCRATCH: Us = Us(0x4f1a0c);
+const ROW_ROUND: Us = Us(0x4f1a20);
+
+/// 0x4db803, one row of the transform: for each of `count` vertices (3 x i32 at `verts`) the
+/// row (3 x i32 at `row`) times it plus `t` << 16, rounded by the game's constant, a dword
+/// each into `out`. The same operations in the same order in doubles (the game's x87 rounds
+/// to 53 bits); its `fstp qword` per vertex leaves the last sum's high dword after the end.
+fn transform_row(t: u32, row: u32, verts: u32, out: u32, count: u32) {
+    let m = mem();
+    let i = |a: u32| m.rd32(a) as i32 as f64;
+    let round = f64::from_bits(m.rd32(ROW_ROUND.at()) as u64 | (m.rd32(ROW_ROUND.at() + 4) as u64) << 32);
+    let base = t as i32 as f64 * 65536.0 + round;
+    let (r0, r1, r2) = (i(row), i(row + 4), i(row + 8));
+    let mut last = 0u64;
+    for k in 0..count {
+        let v = verts + 12 * k;
+        let sum = ((i(v) * r0 + base) + i(v + 4) * r1) + i(v + 8) * r2;
+        last = sum.to_bits();
+        m.wr32(out + 4 * k, last as u32);
+    }
+    m.wr32(out + 4 * count, (last >> 32) as u32);
+    m.wr32(ROW_SCRATCH.at(), 0x10000);
+}
+
+/// The light step's formula: 0 the value limited to 0..=0x3ffe; else halved, at most 0x1fff,
+/// an offset by the mesh's kind added.
+const LIGHT_FORMULA: Us = Us(0x669b7f);
+
+/// The light step (0x4267a4, through 0x425e88) without its cones, which the vertex shader adds
+/// (`glide::Lights`): the cone lists hidden from it (counts 0) while it runs. A mesh with baked
+/// light (a byte a vertex at [mesh + 0xcc]) takes only the lights on every point; one lit by
+/// its normals also its light data's own (`ebx` + 0x30) and its groups'. None, nothing done:
+/// the step lights some other way (kinds 2 with their own light, 5) or a light is not a cone.
+/// Done: the light in `bufs.lights`.
+fn shader_light(c: &mut Cpu, mesh: u32, camera: u32, data: u32, bufs: &mut Bufs) -> bool {
+    let m = mem();
+    let kind = m.rd8(mesh + 6);
+    // 0x425e88 reads the light data's group count whatever the mesh
+    if data == 0 || kind == 5 || kind == 2 && m.rd32(mesh + 0xc0) != 0 && m.rd32(mesh + 0xbc) != 0
+    {
+        return false;
+    }
+    let global = crate::light::GLOBAL_LIGHTS.at();
+    let baked = m.rd32(mesh + 0xcc) != 0;
+    let (lists, hidden) = (&mut bufs.lists, &mut bufs.hidden);
+    lists.clear();
+    hidden.clear();
+    lists.push(global);
+    // what is hidden: (address of a count, its value)
+    hidden.push((global + 4, m.rd32(global + 4)));
+    if !baked {
+        let (n, groups) = (m.rd32(data + 0x28), m.rd32(data + 0x2c));
+        if n > 1024 || n > 0 && groups == 0 {
+            return false;
+        }
+        lists.push(data + 0x30);
+        for k in 0..n {
+            let g = m.rd32(groups + 4 * k);
+            if g == 0 {
+                return false;
+            }
+            lists.push(g + 0x30);
+        }
+        hidden.push((data + 0x34, m.rd32(data + 0x34)));
+        hidden.push((data + 0x28, n));
+    }
+    if !crate::light::shader_cones(lists, &mut bufs.lights.cones) {
+        return false;
+    }
+    let halved = m.rd8(LIGHT_FORMULA.at()) != 0;
+    let offset = match kind {
+        2 if halved => 0x2000,
+        4 if halved => 0x4000,
+        _ => 0,
+    };
+    for &(at, _) in hidden.iter() {
+        m.wr32(at, 0);
+    }
+    call_regs(c, LIGHT_STEP.at(), [mesh, camera, data, 0]);
+    for &(at, v) in hidden.iter() {
+        m.wr32(at, v);
+    }
+    bufs.lights.k = [
+        crate::light::k_near() as f32,
+        halved as u32 as f32,
+        offset as f32,
+        rd_f32(BAND_SCALE.at()) * rd_f32(PLACE_SCALE.at()),
+    ];
+    true
 }
 
 /// How a drawing function goes about a mesh (draw_mesh and its variants).
@@ -439,29 +583,34 @@ fn draw(c: &mut Cpu, mesh: u32, camera: u32, mode: u8, way: Way) {
     if count > 0 {
         let verts = m.rd32(mesh + 0xc);
         for (k, out) in [(2u32, ZS), (0, XS), (1, YS)] {
-            let (esi, edi) = (c.r[ESI], c.r[EDI]);
-            (c.r[ESI], c.r[EDI]) = (verts, out.at());
-            call_regs(
-                c,
-                TRANSFORM_ROW.at(),
-                [m.rd32(TRANSLATION.at() + 4 * k), matrix + 0xc + 0xc * k, 0, count],
-            );
-            (c.r[ESI], c.r[EDI]) = (esi, edi);
+            let (t, row) = (m.rd32(TRANSLATION.at() + 4 * k), matrix + 0xc + 0xc * k);
+            transform_row(t, row, verts, out.at(), count);
         }
     }
-    if let Some((step, edx, ebx)) = way.light {
-        call_regs(c, step.at(), [mesh, edx, ebx, 0]);
+    // the buffers kept from mesh to mesh (taken: a mesh drawn within this one gets new ones)
+    let mut bufs = BUFS.take();
+    let mut lights = None;
+    let shadow = mode == SHADOW_MODE;
+    if let Some((step, edx, ebx)) = way.light.filter(|_| !shadow) {
+        if step == LIGHT_STEP && LIGHT_IN_SHADER.get() && shader_light(c, mesh, edx, ebx, &mut bufs) {
+            lights = Some(std::mem::take(&mut bufs.lights));
+        } else {
+            call_regs(c, step.at(), [mesh, edx, ebx, 0]);
+        }
     }
     let mut d = Draw {
         mesh,
         light_values: way.light_values,
+        lights,
+        shadow,
         projection: projection(),
         camera: camera_in_mesh(mesh, camera),
         near: rd_i32(NEAR.at()),
         view_depth: rd_i32(VIEW_DEPTH.at()),
         band_scale: rd_f32(BAND_SCALE.at()) * rd_f32(PLACE_SCALE.at()),
         place_scale: rd_f32(PLACE_SCALE.at()),
-        tris: Vec::new(),
+        tris: std::mem::take(&mut bufs.tris),
+        texture: None,
     };
     let only_mode_8 = |b: u8| b != 0 && mode != 8;
     // the triangles (0x492838)
@@ -520,4 +669,22 @@ fn draw(c: &mut Cpu, mesh: u32, camera: u32, mode: u8, way: Way) {
         );
     }
     d.flush();
+    bufs.tris = d.tris;
+    if let Some(l) = d.lights {
+        bufs.lights = l;
+    }
+    BUFS.set(bufs);
+}
+
+/// Buffers kept from mesh to mesh (no allocation per mesh).
+#[derive(Default)]
+struct Bufs {
+    tris: Vec<Vertex3>,
+    lights: Lights,
+    lists: Vec<u32>,
+    hidden: Vec<(u32, u32)>,
+}
+
+thread_local! {
+    static BUFS: std::cell::Cell<Bufs> = std::cell::Cell::new(Bufs::default());
 }

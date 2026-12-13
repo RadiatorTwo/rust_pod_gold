@@ -28,6 +28,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         (crate::gpu_mesh::DRAW_MESH, crate::gpu_mesh::draw_mesh),
         (crate::gpu_mesh::DRAW_PART, crate::gpu_mesh::draw_part),
         (crate::gpu_mesh::DRAW_QUADS, crate::gpu_mesh::draw_quads),
+        (crate::gpu_mesh::TRANSFORM_ROW, crate::gpu_mesh::transform_row_hook),
         (crate::subpixel::PROJECT, crate::subpixel::project),
         (crate::subpixel::CLIP, crate::subpixel::clip),
         (crate::subpixel::NEAR_CLIP, crate::subpixel::near_clip),

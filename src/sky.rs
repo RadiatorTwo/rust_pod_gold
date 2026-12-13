@@ -18,6 +18,7 @@
 use recomp::rt::Cpu;
 use recomp::ver::Us;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use win32::platform::glide;
 use win32::platform::mem;
 use win32::platform::setting::Setting;
@@ -85,6 +86,8 @@ const OVERLAP: f64 = 0.01;
 /// The band's rows (in unit height) and columns (around the eye).
 const ROW: f64 = 0.008;
 const COLUMNS: usize = 64;
+/// The dome's rows above the band (radians of elevation, about 5 degrees).
+const DOME_ROW: f64 = 0.09;
 
 type Vec3 = [f64; 3];
 
@@ -119,9 +122,21 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// The whole sky drawn here, projected by the GPU (off: the game's sky polygons above the band).
+/// Off by default: not yet as the game draws it (Roc, 2026-12-13: brighter higher up, the
+/// texture less stretched; see PLAN.md).
+pub static GPU_SKY: Setting = Setting::new("GpuSky", "GPU_SKY", false);
+
+pub fn dome_on() -> bool {
+    GPU_SKY.get() && crate::gpu_mesh::GPU_GEOMETRY.get()
+}
+
+/// The view's sky was drawn here: the game's polygons are left out.
+static DOME_DRAWN: AtomicBool = AtomicBool::new(false);
+
 /// 0x48d774 has set its axes (`FRAME_SET_RETURN`; `frame` its esp): noted for the band.
 pub fn frame_set(frame: u32) {
-    if !SKY_TO_HORIZON.get() {
+    if !SKY_TO_HORIZON.get() && !dome_on() {
         return;
     }
     let camera = mem().rd32(frame + CAMERA);
@@ -143,17 +158,22 @@ pub fn frame_set(frame: u32) {
 /// taken for another's.
 pub fn sky(c: &mut Cpu) {
     *FRAME.lock().unwrap() = None;
+    DOME_DRAWN.store(false, Ordering::Relaxed);
     crate::upright::sky(c);
     *FRAME.lock().unwrap() = None;
+    DOME_DRAWN.store(false, Ordering::Relaxed);
 }
 
 /// The sky's polygon is about to be drawn (`subpixel::SKY_DRAW`, called by 0x48d774): before
-/// its first one, the band.
-pub fn before_polygon() {
-    let Some(f) = FRAME.lock().unwrap().take() else {
-        return;
-    };
-    draw_band(&f);
+/// its first one, the band (and with `GPU_SKY` the whole sky). True: the game's polygon is not
+/// to be drawn (the sky is drawn here).
+pub fn before_polygon() -> bool {
+    if let Some(f) = FRAME.lock().unwrap().take() {
+        let dome = dome_on();
+        draw_band(&f, SKY_TO_HORIZON.get(), dome);
+        DOME_DRAWN.store(dome, Ordering::Relaxed);
+    }
+    DOME_DRAWN.load(Ordering::Relaxed)
 }
 
 /// The light 0x48d774 gives a point at `depth` (its distance >> 15), without the sun's glow,
@@ -220,22 +240,30 @@ struct Point {
     sin: f64,
 }
 
-fn draw_band(f: &Frame) {
+/// The band below the game's sky (`band`) and the sky above it (`dome`, else the game's
+/// polygons are drawn over the band's top).
+fn draw_band(f: &Frame, band: bool, dome: bool) {
     let m = mem();
     let centred = m.rd8(SKY_TYPE.at()) & CENTRED != 0;
-    // the light as at 10.5 degrees, where the game's sky ends
-    let edge_depth = ((f.height / SKY_NEAR) as i64 >> 15) as i32;
-    let edge_light = if centred && rd_i32(SUN_GLOW.at()) != 0 {
-        rd_i32(LIGHT_MIN.at())
-    } else {
-        light(edge_depth, rd_i32(LIGHT_MAX.at()))
+    let glow = centred && rd_i32(SUN_GLOW.at()) != 0;
+    // the light 0x48d774 gives a direction of unit height `sin` (its distance on the plane
+    // >> 15), at most 10.5 degrees' (where the game's sky ends; below the band keeps it)
+    let light_at = |sin: f64| {
+        if glow {
+            rd_i32(LIGHT_MIN.at())
+        } else {
+            light(((f.height / sin.max(SKY_NEAR)) as i64 >> 15) as i32, rd_i32(LIGHT_MAX.at()))
+        }
     };
-    let k = tint(edge_light) as f32;
+    let edge_depth = ((f.height / SKY_NEAR) as i64 >> 15) as i32;
+    let k_at = |sin: f64| tint(light_at(sin)) as f32;
     let whiten = m.rd8(WHITEN.at()) != 0;
     // whitened fully by 10.5 degrees: a haze, on to the horizon (a centred picture keeps one
     // light, its least: whether the tint would be full there)
     let haze = whiten && light(edge_depth, FULL_LIGHT) >= FULL_LIGHT;
-    let bottom = if haze {
+    let bottom = if !band {
+        SKY_NEAR
+    } else if haze {
         HORIZON_SIN
     } else {
         SKY_NEAR - EDGE_FADE
@@ -250,6 +278,11 @@ fn draw_band(f: &Frame) {
     let rim = (1.0 - SKY_NEAR * SKY_NEAR).sqrt() / SKY_NEAR;
     let unshift = 0.5f64.powi(shift as i32);
     let depth_len = dot(f.depth, f.depth).sqrt();
+    // the places scaled alike (the picture, the texture's interpolation stay), so the GPU's
+    // depth puts the sky behind everything the view draws (the game: oow 0.0002): its corners
+    // in view are at least about a quarter of the depth axis's length away
+    let view_depth = rd_i32(crate::gpu_mesh::VIEW_DEPTH.at()) as f64 / 65536.0;
+    let far = (16.0 * view_depth / depth_len).max(1.0);
     let (sx, sy) = (Screen::new(SCREEN_X, 0), Screen::new(SCREEN_Y, 4));
     // the GPU projects the band as 0x48d774 does its sky: x = cx - X * fx / Z (X, Y along the
     // view's scaled axes, Z along its depth axis). Each direction is given as the point where
@@ -260,7 +293,7 @@ fn draw_band(f: &Frame) {
         focal: [f.fx as f32, f.fy as f32],
         origin: [sx.start as f32, sy.start as f32],
         step: [sx.step as f32, sy.step as f32],
-        near: (depth_len * 1e-3) as f32,
+        near: (depth_len * far * 1e-3) as f32,
     };
     let point = |v: Vec3| -> Point {
         let sin = v[2].max(HORIZON_SIN);
@@ -275,7 +308,8 @@ fn draw_band(f: &Frame) {
             let to = |k: usize| ((v[k] * f.height / sin + f.eye[k]) * unshift) + drift;
             (to(0), to(1))
         };
-        let cam = [dot(v, f.x) / sin, dot(v, f.y) / sin, dot(v, f.depth) / sin];
+        let to_cam = |a: Vec3| dot(v, a) / sin * far;
+        let cam = [to_cam(f.x), to_cam(f.y), to_cam(f.depth)];
         Point {
             cam,
             s: (u * st) as f32,
@@ -283,7 +317,18 @@ fn draw_band(f: &Frame) {
             sin: v[2],
         }
     };
-    let mut rows = vec![SKY_NEAR + OVERLAP];
+    // the dome's rows from the zenith down, every `DOME_ROW` radians of elevation; else the
+    // band's top just above the game's sky
+    let mut rows = Vec::new();
+    if dome {
+        let edge = SKY_NEAR.asin();
+        let n = ((std::f64::consts::FRAC_PI_2 - edge) / DOME_ROW).ceil() as usize;
+        rows.extend((0..n).map(|r| {
+            (std::f64::consts::FRAC_PI_2 - (std::f64::consts::FRAC_PI_2 - edge) * r as f64 / n as f64).sin()
+        }));
+    } else {
+        rows.push(SKY_NEAR + OVERLAP);
+    }
     let mut s = SKY_NEAR;
     while s > bottom + 1e-9 {
         rows.push(s);
@@ -338,24 +383,36 @@ fn draw_band(f: &Frame) {
     if quads.is_empty() {
         return;
     }
-    let (rgb, a) = if whiten { (k, 255.0) } else { (0.0, 255.0 - k) };
+    // the tint of each point (0x49b088's, by its light)
+    let k = k_at(SKY_NEAR);
+    let tints: Vec<f32> = points.iter().map(|p| if dome { k_at(p.sin) } else { k }).collect();
     let mut verts: Vec<glide::Vertex3> = Vec::with_capacity(quads.len() * 6);
-    let build = |verts: &mut Vec<glide::Vertex3>, colour: &dyn Fn(&Point) -> [f32; 4]| {
+    // the band's quads alone (below the game's sky) for its overlays
+    let band_quads: Vec<[usize; 4]> =
+        quads.iter().copied().filter(|q| q.iter().any(|&i| points[i].sin < SKY_NEAR)).collect();
+    let build = |verts: &mut Vec<glide::Vertex3>, quads: &[[usize; 4]], colour: &dyn Fn(usize) -> [f32; 4]| {
         verts.clear();
-        for q in &quads {
+        for q in quads {
             for i in [q[0], q[1], q[2], q[0], q[2], q[3]] {
                 let p = &points[i];
                 verts.push(glide::Vertex3 {
                     pos: p.cam.map(|c| c as f32),
-                    rgba: colour(p),
+                    rgba: colour(i),
                     st: [p.s, p.t],
+                    lit: false,
                 });
             }
         }
     };
     // the sky's texture, as the game tints it
-    build(&mut verts, &|_| [rgb, rgb, rgb, a]);
+    build(&mut verts, &quads, &|i| {
+        let k = tints[i];
+        if whiten { [k, k, k, 255.0] } else { [0.0, 0.0, 0.0, 255.0 - k] }
+    });
     glide::draw_3d(&projection, &verts);
+    if band_quads.is_empty() {
+        return;
+    }
     // its average colour, tinted the same way, more and more towards the horizon
     if let Some(avg) = glide::texture_average() {
         let c = avg.map(|c| {
@@ -365,11 +422,13 @@ fn draw_band(f: &Frame) {
                 c * (255.0 - k)
             }
         });
-        build(&mut verts, &|p| [c[0], c[1], c[2], 255.0 * average_share(p.sin)]);
+        build(&mut verts, &band_quads, &|i| {
+            [c[0], c[1], c[2], 255.0 * average_share(points[i].sin)]
+        });
         glide::draw_3d_blended(&projection, &verts);
     }
     if !haze {
-        build(&mut verts, &|p| [0.0, 0.0, 0.0, 255.0 * fade(p.sin)]);
+        build(&mut verts, &band_quads, &|i| [0.0, 0.0, 0.0, 255.0 * fade(points[i].sin)]);
         glide::draw_3d_blended(&projection, &verts);
     }
 }

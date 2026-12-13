@@ -16,9 +16,21 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   14 % -> 2 %, the band 22 % -> 1.7 %; the game thread now mostly waits for the picture to
   be shown. Open: an A/B of the frame rate on a quiet machine; check env-mapped polygons,
   split screen, pictures in between and a track with an open horizon (F10 "GPU geometry" off
-  to compare); the game's own sky polygons (0x49b088, still subpixel.rs), the shadows (mode
-  2, fill 0x487824) and the other passes still the game's; then stage B (vertex buffers per
-  mesh) if `Glide::add_3d` shows on top.
+  to compare); the other passes still the game's; then stage B (vertex buffers per mesh):
+  `Glide::add_3d` and `Draw::polygon` now on top (~8 % each).
+  2026-12-13: the cone lights in the vertex shader (F10 "GPU light"; `light::shader_cones`
+  packs the cone records, the game's light step runs with their counts hidden and gives the
+  base value), the shadows (mode 2, fill 0x487824: alpha 127, ZERO/SRC_ALPHA) through
+  `gpu_mesh`, transform_row 0x4db803 in Rust (bit-exact: 112 M rows compared), a texture
+  chosen again only when it changes. Beltane 2560x1440, same script, cumulative from 23 s:
+  HEAD ~750 fps with 1-2 % waiting (CPU-bound), now ~975 fps (the 1000 fps cap) with
+  15-20 % waiting. Not yet checked by the user.
+  Open: the sky dome (F10 "GPU sky", off by default): the whole sky in `sky::draw_band`
+  instead of the game's polygons 0x49b088 works but is darker higher up and its texture
+  stretched differently than the game's (Roc savestate). The game's record depths on screen
+  (~4300..6840) do not fit height/sin >> 15; the game scales the point by 0x10000/z and the
+  height [frame+0xc54] first (0x48d774, 0x48dfcb..0x48e6e8). The base light from normals
+  (0x425e88, ~5 %) could go into the shader too.
 
 - Ideas from open-pod (docs/open-pod.md): the panorama's top and bottom fading out, lines at
   sprite edges with anti-aliasing.

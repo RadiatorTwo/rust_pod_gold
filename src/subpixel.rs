@@ -604,7 +604,7 @@ pub fn sky_point(c: &mut Cpu) {
     if back == crate::sky::FRAME_SET_RETURN.at() {
         crate::sky::frame_set(c.r[ESP] + 4);
     }
-    if SUBPIXEL.get() && SKY_PROJECTED_RETURNS.iter().any(|r| r.at() == back) {
+    if SUBPIXEL.get() && !crate::sky::dome_on() && SKY_PROJECTED_RETURNS.iter().any(|r| r.at() == back) {
         let k = (c.r[EBP] / RECORD) as usize;
         if k == 0 {
             SKY_CLIPPED.lock().unwrap().clear();
@@ -629,7 +629,7 @@ pub fn sky_point(c: &mut Cpu) {
 pub fn sky_depth(c: &mut Cpu) {
     let back = mem().rd32(c.r[ESP]);
     call_original(c, VECTOR_LENGTH.at());
-    if SUBPIXEL.get() && back == SKY_DEPTH_RETURN.at() {
+    if SUBPIXEL.get() && !crate::sky::dome_on() && back == SKY_DEPTH_RETURN.at() {
         let k = (c.r[EBP] / RECORD) as usize;
         if let Some(p) = SKY.lock().unwrap().get_mut(k) {
             p.z = c.r[EAX] as i32 >> 15;
@@ -665,8 +665,10 @@ fn view_edges() -> [i32; 4] {
 pub fn sky_draw(c: &mut Cpu) {
     let (n, records) = (c.r[EAX], c.r[EBX]);
     let from_sky = mem().rd32(c.r[ESP]) == SKY_CALL_RETURN.at();
-    if from_sky {
-        crate::sky::before_polygon();
+    if from_sky && crate::sky::before_polygon() {
+        // the whole sky drawn by sky.rs: 0x49b088 left out (it keeps ecx, esi, edi, ebp)
+        c.r[ESP] += 4;
+        return;
     }
     let ours = SUBPIXEL.get() && from_sky;
     if ours {
