@@ -64,7 +64,9 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 ## How to work on it
 
 - Build: `cargo build --release --workspace` (without `--workspace` rtools stays old).
-- Run: `target/release/rust_pod_gold.exe game_files/POD/WPOD3DFX.EXE`.
+- Run: `target/release/rust_pod_gold.exe target/release/game_files/POD/WPOD3DFX.EXE`, working
+  directory `target/release` (the game files now live in `target/release/game_files`; the
+  repo's `game_files/` is empty). Another build (target_map, target_cheats): give it that EXE path.
   Test runs always with `RUSTPODGOLD_BACKGROUND=1` (the user keeps working on the main monitor).
 - Into a race (scripted): `RUSTPODGOLD_INPUT="1300:Enter 3600:Enter 4300:Enter
   8500:click@250,166 11500:click@190,70 14500:click@573,427 17500:click@410,436"` (the Enters
