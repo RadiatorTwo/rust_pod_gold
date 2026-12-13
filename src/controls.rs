@@ -337,6 +337,9 @@ pub fn page() -> Page {
         |k| set_dword(&DEAD_ZONE, "PadDeadZone", DEAD_ZONES[k]),
     ));
     rows.extend([
+        options::vibration(0),
+        options::vibration(1),
+        crate::force::road_row(),
         options::player_pad(0),
         options::player_pad(1),
         options::swap_pads(),

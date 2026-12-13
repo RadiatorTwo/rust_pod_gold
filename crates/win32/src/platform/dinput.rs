@@ -20,6 +20,7 @@ use gilrs::{Axis, Button, Gilrs, GilrsBuilder};
 use recomp::rt::Cpu;
 use std::cell::RefCell;
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 const DI_OK: u32 = 0;
 const E_NOTIMPL: u32 = 0x8000_4001;
@@ -63,6 +64,11 @@ fn trace() -> bool {
             .ok_or(())
             .is_ok_and(|v| v != "0")
     })
+}
+
+/// `<PREFIX>_PAD_LOG=1`: the pads and the game's use of them (and a port's force feedback) logged.
+pub fn pad_log_on() -> bool {
+    trace()
 }
 
 macro_rules! pad_log {
@@ -542,6 +548,7 @@ fn update() {
     if was != start {
         *START.lock().unwrap() = Some(start);
     }
+    send_rumble(&pads);
 }
 
 /// All pads together, as menus read them (`menupad`): buttons held on any pad (our numbers),
@@ -562,6 +569,132 @@ pub fn forget_presses() {
     for e in PADS.lock().unwrap().iter_mut() {
         e.pressed = 0;
     }
+}
+
+// ---- vibration --------------------------------------------------------------------------------
+
+/// What each player's motors should do: weak (small, high), strong (big, deep), 0...255, and
+/// until when (None: until `rumble` is called again).
+static RUMBLE: Mutex<[(u8, u8, Option<Instant>); 2]> = Mutex::new([(0, 0, None); 2]);
+
+/// Vibration per player, on by default (the port's menu, `options::vibration`).
+pub static VIBRATION: [Setting; 2] = [
+    Setting::new("Vibration1", "", true),
+    Setting::new("Vibration2", "", true),
+];
+
+/// Player p's pad vibrates (weak: the small, high motor; strong: the big, deep one; 0...255)
+/// until this is called again: the game's port says when (its force feedback, or the places
+/// another version of the game vibrates). Sent to the pad at the next read.
+pub fn rumble(player: usize, weak: u8, strong: u8) {
+    if let Some(r) = RUMBLE.lock().unwrap().get_mut(player) {
+        *r = (weak, strong, None);
+    }
+}
+
+/// As `rumble`, but only for `hold`: a port that sets it every frame of a race stops the motors
+/// by no longer calling it (the race paused, ended, the settings menu open).
+pub fn rumble_for(player: usize, weak: u8, strong: u8, hold: Duration) {
+    if let Some(r) = RUMBLE.lock().unwrap().get_mut(player) {
+        *r = (weak, strong, Some(Instant::now() + hold));
+    }
+}
+
+/// Each pad's motors: the strongest of the players that read it.
+fn send_rumble(pads: &[Entry]) {
+    let now = Instant::now();
+    let wanted = RUMBLE.lock().unwrap().map(|(w, s, until)| match until {
+        Some(t) if t <= now => (0, 0),
+        _ => (w, s),
+    });
+    for (k, e) in pads.iter().enumerate() {
+        let (weak, strong) = (0..2u32)
+            .filter(|&p| VIBRATION[p as usize].get() && connected(pads, p).contains(&k))
+            .map(|p| wanted[p as usize])
+            .fold((0, 0), |a, m| (a.0.max(m.0), a.1.max(m.1)));
+        if let Some(id) = e.id {
+            gilrs_rumble(id, weak, strong);
+        }
+    }
+}
+
+/// A gilrs pad's vibration: its id, a strong and a weak effect (played all the time, their gain
+/// is the motor; None without force feedback), what was sent last.
+type PadEffects = (usize, Option<[gilrs::ff::Effect; 2]>, (u8, u8));
+
+thread_local! {
+    static EFFECTS: RefCell<Vec<PadEffects>> = const { RefCell::new(Vec::new()) };
+}
+
+/// On Windows (Windows.Gaming.Input) gilrs' strong effect ran an Xbox One Elite pad's small,
+/// high motor and the weak one its big, deep motor: there both are swapped.
+const SWAP_MOTORS: bool = cfg!(windows);
+
+/// gilrs' force feedback (Windows.Gaming.Input, evdev, IOKit): each motor's gain its value /
+/// 255. The effects are made at a pad's first vibration, on the thread that has gilrs.
+fn gilrs_rumble(id: usize, weak: u8, strong: u8) {
+    use gilrs::ff::{BaseEffect, BaseEffectType, EffectBuilder, Repeat};
+    if GILRS.with(|g| g.borrow().as_ref().is_none_or(|g| g.is_none())) {
+        return;
+    }
+    EFFECTS.with(|fx| {
+        let mut fx = fx.borrow_mut();
+        let k = match fx.iter().position(|e| e.0 == id) {
+            Some(k) => k,
+            None => {
+                if weak == 0 && strong == 0 {
+                    return;
+                }
+                let made = GILRS.with(|g| {
+                    let mut g = g.borrow_mut();
+                    let g = g.as_mut()?.as_mut()?;
+                    let gid = g
+                        .gamepads()
+                        .find(|(i, _)| usize::from(*i) == id)
+                        .map(|(i, _)| i)?;
+                    if !g.gamepad(gid).is_ff_supported() {
+                        pad_log!("no force feedback: {}", g.gamepad(gid).name());
+                        return None;
+                    }
+                    let mut make = |kind| {
+                        let e = EffectBuilder::new()
+                            .add_effect(BaseEffect {
+                                kind,
+                                ..Default::default()
+                            })
+                            .repeat(Repeat::Infinitely)
+                            .gamepads(&[gid])
+                            .gain(0.0)
+                            .finish(g)
+                            .ok()?;
+                        e.play().ok()?;
+                        Some(e)
+                    };
+                    Some([
+                        make(BaseEffectType::Strong {
+                            magnitude: u16::MAX,
+                        })?,
+                        make(BaseEffectType::Weak {
+                            magnitude: u16::MAX,
+                        })?,
+                    ])
+                });
+                fx.push((id, made, (0, 0)));
+                fx.len() - 1
+            }
+        };
+        let (_, effects, sent) = &mut fx[k];
+        if *sent == (weak, strong) {
+            return;
+        }
+        *sent = (weak, strong);
+        pad_log!("rumble: pad {id} weak {weak} strong {strong}");
+        if let Some([s, w]) = effects {
+            let (s, w) = if SWAP_MOTORS { (w, s) } else { (s, w) };
+            let _ = s.set_gain(strong as f32 / 255.0);
+            let _ = w.set_gain(weak as f32 / 255.0);
+        }
+    });
 }
 
 /// The game's `pads_as_one`: every pad is each of the game's pads.

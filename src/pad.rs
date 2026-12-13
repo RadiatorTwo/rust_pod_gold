@@ -312,6 +312,10 @@ fn controls(c: &mut Cpu, controller: u32, cars: u32, joysticks: u32, k: &Kinds, 
         m.wr8(j + k.kind, KEYBOARD);
     }
     m.wr8(j + k.pedals, 0);
+    // force feedback (3dfx build only)
+    if !k.kind_dword {
+        crate::force::frame(player, m.rd32(controller), pad);
+    }
     let drive = pad
         .and_then(dinput::player_pad)
         .map(|p| Drive::of(m.rd32(controller), &p));
@@ -327,6 +331,7 @@ fn controls(c: &mut Cpu, controller: u32, cars: u32, joysticks: u32, k: &Kinds, 
         if reset && !held.swap(true, Ordering::Relaxed) {
             if !k.kind_dword {
                 reset_car(c, m.rd32(controller));
+                crate::force::forget(player);
             }
         } else if !reset {
             held.store(false, Ordering::Relaxed);

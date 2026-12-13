@@ -4,6 +4,7 @@
 mod championship;
 mod collision;
 mod controls;
+mod force;
 mod frame_picture;
 mod frames;
 mod hooks;

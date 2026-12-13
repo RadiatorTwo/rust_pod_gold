@@ -48,6 +48,25 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   those 12 % go, then design B2 (vertices kept on the GPU per mesh). A/B method: race.ps1/ab.ps1 style runs, builds
   with `/MAP` into target_map (new) and target_base (old, from a worktree), symbolised.
 
+- [ ] Force feedback (2026-12-13, `force.rs`, after Motorhead's force_v10.rs): the game has
+  none (its three EXEs import DirectInput only as IDirectInputDevice for keyboard and mouse,
+  no IDirectInputDevice2, no effect GUIDs; joysticks through winmm). Made from the car: the
+  velocity (player record +0x4c8, 16.16 m/s; the HUD's speed 0x47b5f4 is its dot with the
+  rotation's first row +0x4a4, * 3.6 km/h): the change of its acceleration is the jolt (the
+  acceleration itself was not: steering hard at 150 km/h pulls a steady 9 g, the big motor
+  ran through every slide). Driving and cornering < 2 g, scraping a wall ~5 g in pulses, a
+  wall at 30 km/h ~115 g. Beyond 2.5 g both motors, sqrt((g - 2.5) / 20), falling 5/s.
+  Slides: the record's four wheels (+0, +0xd8, +0x1b0, +0x288; the body +0x360; each one's
+  velocity +0xc, axes +0x60/+0x6c, the front ones' steering +0x58, turning +0xa4) moving
+  sideways, on the small motor: 0.6 * ((v - 3) / 12)^1.5 (steering hard flat out: 8 m/s,
+  0.16; the user: linear from 2 m/s to all at 8 was full power at the slightest slide). No wheelspin
+  in POD: +0xa4 is always the wheel's speed along the ground * 2.1. F10 Controls "Pad: road
+  rumble" as Motorhead's: Off (only jolts), Light (default: slides too, nothing on a
+  straight road), Medium/High/Full (also 0.25/0.5/1 of the speed's hum), REG_DWORD
+  `RoadRumble`. The user: the speed's hum as Light rumbled all the time while driving, "Player n Vibration" rows from recomp_kit. Set
+  for 150 ms each race frame (`dinput::rumble_for`, also in recomp_kit): a pause stops it. Checked by script (PAD_LOG=1: the jolts at a wall); open: felt by the
+  user on a real pad; the surface (grass, gravel) and the wheels off the ground not known yet.
+
 - Ideas from open-pod (docs/open-pod.md): the panorama's top and bottom fading out, lines at
   sprite edges with anti-aliasing.
 - PowerVR build: split screen with two pads, the car reset. A frame's own picture without the
