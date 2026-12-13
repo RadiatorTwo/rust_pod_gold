@@ -100,7 +100,7 @@ fn give_back_render_lock(c: &mut Cpu) {
 /// milliseconds, a multiple of 65 as timeGetTime gives them (the rest, or what a 1 ms step
 /// took too much, is carried to the next frame). A step of less than 1 ms stopped the logo
 /// video (it waits for the clock with steps of 0). Above 1000 frames a second the game would
-/// run fast again: the pictures are at most 1000 a second (`Pacing` in main.rs).
+/// run fast again: outside a race the pictures are at most 1000 a second (`Pacing` in lib.rs).
 const FRAME_TIME_STEP: Us = Us(0x4b0554);
 const TIME_STEP: Us = Us(0x6569d8);
 const GAME_CLOCK: Us = Us(0x6569dc);

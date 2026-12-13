@@ -286,14 +286,25 @@ fn with_value(text: &str, key: &str, value: &str) -> String {
 /// (grBufferSwap(0)). In a race the logic has a fixed rate and pictures come in between
 /// (`frames.rs`); in the menus the time step is the real time in whole milliseconds
 /// (`hooks::frame_time_step`): there at most 1000 pictures a second, or they run fast again.
+/// A race's pictures have no such limit.
 struct Pacing;
 
 static PACING: Pacing = Pacing;
 
+/// The wait for a picture's turn (both builds).
+fn pace() {
+    let shortest = if frames::in_race() {
+        std::time::Duration::ZERO
+    } else {
+        std::time::Duration::from_millis(1)
+    };
+    win32::platform::frame_limit::pace(&frames::PACER, shortest);
+}
+
 impl win32::GlideExt for Pacing {
     fn before_shown(&self) {
         subpixel::picture_done();
-        win32::platform::frame_limit::pace(&frames::PACER, std::time::Duration::from_millis(1));
+        pace();
     }
     fn vertex(&self, x: f32, y: f32, oow: f32) -> Option<(f32, f32)> {
         subpixel::vertex(x, y, oow)
@@ -311,7 +322,7 @@ static PVR_PACING: PvrPacing = PvrPacing;
 
 impl win32::GlideExt for PvrPacing {
     fn before_shown(&self) {
-        win32::platform::frame_limit::pace(&frames::PACER, std::time::Duration::from_millis(1));
+        pace();
     }
 }
 
