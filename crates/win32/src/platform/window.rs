@@ -142,13 +142,11 @@ pub fn on_main() -> bool {
     IS.with(|m| *m)
 }
 
-/// `with_host` unless the host is in use further up this thread's stack (a menu's text asking
-/// for the display while the menu is drawn): then None.
+/// The host for a question only. None when it is in use further up this thread's stack (a
+/// menu's text asking for the display while the menu is drawn), and when there is none: the
+/// launcher shows the same texts in its own window, and a second event loop panics.
 fn try_with_host<R>(f: impl FnOnce(&mut Host) -> R) -> Option<R> {
-    if HOST.with(|h| h.try_borrow_mut().is_err()) {
-        return None;
-    }
-    Some(with_host(f))
+    HOST.with(|h| h.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
 fn with_host<R>(f: impl FnOnce(&mut Host) -> R) -> R {
@@ -1118,7 +1116,7 @@ fn display() -> (Option<f64>, bool) {
         let main = m.is_some() && m == w.primary_monitor();
         (m.and_then(|m| m.refresh_rate_millihertz()), main)
     });
-    // the host busy (asked from inside a menu): the last value
+    // the host busy (asked from inside a menu) or not there (the launcher): the last value
     let Some((hz, main)) = looked else {
         return last.map_or((None, false), |(_, hz, main)| (hz, main));
     };

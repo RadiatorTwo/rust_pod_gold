@@ -13,6 +13,9 @@ win32 = { path = "crates/win32" }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 
+[dev-dependencies]
+winit = "0.30"
+
 [workspace]
 resolver = "3"
 members = [".", "crates/recomp", "crates/win32", "crates/indeo", "crates/tools"]
