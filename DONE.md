@@ -56,10 +56,17 @@ What is done, moved out of PLAN.md (2026-12-11). Open work and what was learned:
   the display (the logic stepped by the count of swaps), which ran 2x on 120 Hz and 4x on
   240 Hz beside a 60 Hz main display (the compositor's rate is the main display's) and slow
   whenever a picture missed its refresh; taken out again, the logic by the clock as before.
-  The periodic stutter is fixed in the pace instead: the refresh rate of the window's display
-  (`window::refresh_hz`, looked up at `pump`), the compositor's refreshes only on the main
-  display, else the refreshes the swaps show (vsync, glFinish after each swap,
-  `gl::swap_grid`, F10 Advanced "Display pace", on)
+  The pace then kept to the compositor's refreshes or those the swaps' ends showed: wrong,
+  see the next point
+- [x] judder above 60 fps (issue #22, 2026-12-21): each picture has a numbered refresh of the
+  window's display (`vblank.rs`: its own blanks, D3DKMTWaitForVerticalBlankEvent), is swapped
+  for it and shows the race at its time (`tween::Turns`); at 100 Hz and above with a picture
+  each refresh the driver keeps one picture ready (`gl::set_queue`). Two faults before:
+  swaps at 120 on 240 Hz do not wait, so their ends gave no grid and the pace changed every
+  30 swaps (101 fps, 8.3 and 12.3 ms apart); glFinish after each swap lost a refresh for each
+  picture longer than one. Measured in a race, before -> after: 480 Hz 453 -> 478 of 479, 240 Hz
+  limited to 120: 101 -> 120, to 144: 143 (was rounded to 120). "Display pace" is gone from F10.
+  Not measured: G-Sync/FreeSync (no grid: the swap or the clock paces), Linux (no blanks)
 - [x] sub-pixel geometry (src/subpixel.rs, F10 Advanced "Sub-pixel geometry", on): the game
   projects to whole pixels (0x4db97c), the polygons wobbled; the exact places are noted at the
   projection and given to Glide's vertices with the same pixel and z (`GlideExt::vertex`). The

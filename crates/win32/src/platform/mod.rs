@@ -42,6 +42,7 @@ pub mod stats;
 pub mod text;
 pub mod tween;
 pub mod user32;
+pub mod vblank;
 pub mod waveout;
 pub mod window;
 

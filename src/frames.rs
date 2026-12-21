@@ -79,25 +79,6 @@ fn units(n: u64, rate: u32) -> u64 {
     n * UNITS_A_SECOND / rate as u64
 }
 
-/// The time between two pictures as the pace keeps it (`frame_limit::pace`): the limit, with
-/// vsync a whole number of the display's refreshes.
-fn picture_period() -> Duration {
-    let min = frame_limit::min_period();
-    if !frame_limit::vsync() {
-        return min;
-    }
-    // the window's display first: the compositor's period is the main display's
-    let refresh = win32::platform::window::refresh_hz()
-        .map(|hz| Duration::from_secs_f64(1.0 / hz))
-        .or_else(|| win32::platform::window::vblank().map(|(_, every)| every));
-    match refresh {
-        Some(every) if !every.is_zero() => {
-            every * (min.div_duration_f64(every) - 0.02).ceil().max(1.0) as u32
-        }
-        _ => min,
-    }
-}
-
 /// The logic's rate for pictures `period` apart.
 fn rate(period: Duration) -> u32 {
     if period.is_zero() {
@@ -157,7 +138,7 @@ pub fn race_step(c: &mut Cpu) -> u32 {
 /// A race's next logic frame (both builds): `picture` draws a picture between frames while the
 /// frame is not due; returns the frame's time step in the game's units.
 pub fn logic_step(picture: impl FnMut()) -> u32 {
-    let period = picture_period();
+    let period = frame_limit::period(Duration::ZERO);
     let rate = rate(period);
     let logic = clock(rate);
     let last = racing();

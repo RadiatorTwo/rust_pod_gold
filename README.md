@@ -94,7 +94,7 @@ switch the page, F10 or Esc closes it. Everything applies at once.
 - **HUD:** the parts in the corners or in the 4:3 middle, steady messages, and each part on
   its own: place, lap, standings, lap times, split times, race clock, bars, speed and gear,
   damage
-- **Advanced:** field of view, display pace, sub-pixel geometry, upright verticals, sky to the
+- **Advanced:** field of view, sub-pixel geometry, upright verticals, sky to the
   horizon, draw distance, shadows, quick sound, car detail, collision boxes, speed steering
 - **Controls:** the keys and pad controls for driving and for putting the car back on the
   track, stick pedals
