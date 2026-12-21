@@ -299,10 +299,12 @@ fn steel(ui: &Ui, rect: Rect, g: &Arc<Galley>, response: &Response, frame: Optio
     if let Some(c) = frame {
         p.rect_filled(rect, 0, dim(c));
     }
-    let plate = rect.shrink(if frame.is_some() { 3.0 } else { 1.0 });
+    // without a frame the steel goes to the edge: in line with the field or text above it
+    let (inset, rim) = if frame.is_some() { (3.0, 2.0) } else { (0.0, 1.0) };
+    let plate = rect.shrink(inset);
     // a dark rim, then the steel
     p.rect_filled(plate, 0, dim(Color32::from_rgb(60, 56, 52)));
-    let face = plate.shrink(2.0);
+    let face = plate.shrink(rim);
     let (top, bottom) = if down {
         (STEEL_BOTTOM, STEEL_TOP)
     } else if hot {
