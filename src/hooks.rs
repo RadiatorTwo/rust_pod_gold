@@ -19,6 +19,7 @@ pub fn all() -> Vec<(u32, Hook)> {
         // (FRAME_WAIT, frame_wait),
         (SHUTDOWN_AFTER_GAME_THREAD, give_back_render_lock),
         (FRAME_TIME_STEP, frame_time_step),
+        (VIDEO_CLOCK, video_clock),
         (crate::frames::SCENE, crate::frames::scene),
         (crate::pad::STEERING, crate::pad::steering),
         (crate::controls::SET_SCREEN, crate::controls::set_screen),
@@ -151,3 +152,45 @@ fn frame_time_step(c: &mut Cpu) {
 
 #[allow(dead_code)]
 fn _example(_c: &mut Cpu) {}
+
+/// The videos' clock (0x490a3c): ms of the sound played so far, -1 without sound. A video ends
+/// when the clock passes its last picture or when the sound buffers come round again. The end
+/// video of a lost championship (finpod2.avi) has 5186 ms of sound for 5200 ms of pictures and
+/// fills only 11 of its 18 buffers: neither came, the screen stayed black until a key was
+/// pressed. After the sound's end the clock now goes on by itself.
+const VIDEO_CLOCK: Us = Us(0x490a3c);
+/// Sound blocks read from the video so far, and all of them.
+const VIDEO_SOUND_READ: Us = Us(0x5b12ec);
+const VIDEO_SOUND_LENGTH: Us = Us(0x5b12e4);
+
+/// When the sound ended.
+static SOUND_ENDED: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+fn video_clock(c: &mut Cpu) {
+    call_original(c, VIDEO_CLOCK.at());
+    let m = win32::platform::mem();
+    let all_read = m.rd32(VIDEO_SOUND_READ.at()) >= m.rd32(VIDEO_SOUND_LENGTH.at());
+    let ended = all_read && win32::platform::dsound::stream_state().0 == 0;
+    let mut since = SOUND_ENDED.lock().unwrap();
+    if !ended || c.r[recomp::rt::EAX] == u32::MAX {
+        *since = None;
+        return;
+    }
+    let t = since.get_or_insert_with(std::time::Instant::now);
+    c.r[recomp::rt::EAX] += t.elapsed().as_millis() as u32;
+}
+/// Loading a ghost (window message 0x433, 0x4a9457) wants PODX3DFX.EXE on the CD, else "Please
+/// insert POD CD-ROM" and the end. We do not install that EXE: whether it opens no longer
+/// matters.
+pub fn code_patches() -> Vec<(u32, &'static [u8], &'static [u8])> {
+    vec![
+        // jne (it opened) -> jmp
+        (Us(0x4a964d).at(), &[0x75, 0x53], &[0xeb, 0x53]),
+        // jne (answer 1) -> nop; jmp
+        (
+            Us(0x4a96b7).at(),
+            &[0x0f, 0x85, 0x61, 0x12, 0x00, 0x00],
+            &[0x90, 0xe9, 0x61, 0x12, 0x00, 0x00],
+        ),
+    ]
+}

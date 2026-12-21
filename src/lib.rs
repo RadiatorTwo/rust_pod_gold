@@ -131,7 +131,9 @@ impl Game for MyGame {
         if pvr() {
             return Vec::new();
         }
-        view::code_patches()
+        let mut patches = view::code_patches();
+        patches.extend(hooks::code_patches());
+        patches
     }
 
     fn hooks(&self) -> Vec<(u32, recomp::rt::Hook)> {

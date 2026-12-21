@@ -128,3 +128,13 @@
 0x4a07b0 texture_select  eax the game's texture number: slot [0x66e4ac + 4 * n], record 0x66dcac + slot * 0x20 (tmu, start, evenOdd, GrTexInfo), grTexSource when not the cached [0x4ee4f0]; the tmu into [0x699e51]
 0x5ace1c fill_state  the fill's last polygon flags (-1 unknown): 0x40 textured, 0x20 lit, 0x10 flat colour, 1 chroma key, 8 back face drawn; combine set only when they change (0x486ca4)
 0x487824 shadow_fill  mode 2 fill: sets no state, alpha 127 per vertex (blended ZERO, SRC_ALPHA); drawn by gpu_mesh.rs
+0x49febc end_videos  after the championship's last race: message 0x432 (CD check; answer 0: WM_CLOSE and Sleep for ever), then finpod.AVI and credits.AVI (won) or finpod2.AVI (by 0x49fe8c)
+0x49fe8c championship_won?  1: finpod.AVI and the credits, 0: finpod2.AVI
+0x4a9258 cd_check_free_space  window message 0x432: the CD (label POD, POD_POD_POD or POD2_0) must have 0 free clusters (GetDiskFreeSpaceA), else "Please insert POD CD-ROM"
+0x4a8f4d cd_check_video_size  window message 0x431 (exporting a ghost): the size of intropod/introcd/finpod.avi on the CD
+0x4a9457 cd_check_exe  window message 0x433 (loading a ghost): podx3dfx.exe must open on the CD; patched (hooks.rs)
+0x4adef0 menu_command_77  message 0x432, then the race settings
+0x4ae130 ghost_load  menu command 194: message 0x433, Load\*.ght
+0x4ae7ec ghost_export  menu command 195: message 0x431, Export\*.ght
+0x490a3c video_clock  ms of the sound played (waveOutGetPosition), -1 without sound; hooked (hooks.rs)
+0x490b00 video_sound_fill  the next sound into a done buffer; at the sound's end 1 when the buffers came round (ends the video)

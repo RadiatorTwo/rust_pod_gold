@@ -280,4 +280,10 @@ What is done, moved out of PLAN.md (2026-12-11). Open work and what was learned:
   over it. Measured: ~440 pictures a second unlimited, even steps on 240 Hz. A frame's own
   picture costs ~4.4 ms (the read-back into the game's surface alone ~1.7 ms), so at 240 Hz
   a refresh is missed now and then
-
+- [x] The end of the championship (#23, 2026-12-21): "Continue" after the last race brought "Please
+  insert POD CD-ROM" and the end of the game. Its CD check wants a CD without free space;
+  GetDiskFreeSpaceA answered 1 GB free for D: too (now 0, also in recomp_kit). Found on the
+  way: the lost championship's video (finpod2.avi) stayed black until a key (its sound is
+  14 ms shorter than its pictures: the clock now goes on after the sound), and loading a ghost
+  wanted PODX3DFX.EXE on the CD (check patched). Tested by starting the videos directly and by
+  sending the check's message, not by driving a championship or loading a ghost in the menu
