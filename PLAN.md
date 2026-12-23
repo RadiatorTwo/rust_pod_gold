@@ -7,6 +7,16 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 - [ ] the whole game played through (finishing a race works)
 
+- [ ] Blue screen when the game ends, only when the launcher started it (#14; not seen
+  here, the reporter's stop code, graphics card and driver unknown). The one lasting
+  difference between the two starts: `std::process::Command` hands every inheritable handle
+  down (`bInheritHandles`), and the launcher's OpenGL driver has some (NVIDIA here: 6 events
+  and the shader cache's 2 files under `NVIDIA\GLCache`); the game held them until its own
+  end, long after the launcher's. 2026-12-23: the launcher starts the game with
+  `win32::spawn::start` (CreateProcessW, no handles handed down; test `hands_no_handle_down`),
+  also in recomp_kit. A guess until the reporter confirms: ask for the stop code or a file
+  from `C:\Windows\Minidump` if it stays.
+
 - [ ] GPU geometry (spec docs/superpowers/specs/2026-12-11-gpu-meshes-design.md). Done
   2026-12-11, not yet checked by the user: `gpu_mesh.rs` hooks draw_mesh 0x4267f0 and its
   variants 0x4268f8, 0x4274d4 in the modes whose fill is 0x486ca4 (0, 3, 4, 10): the game's

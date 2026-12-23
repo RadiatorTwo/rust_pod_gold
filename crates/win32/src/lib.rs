@@ -13,6 +13,7 @@ pub mod music;
 pub mod platform;
 pub mod run;
 pub mod setup;
+pub mod spawn;
 pub mod splash;
 
 pub use game::{After, Cheat, DialogExt, Game, GlideExt, Identity, Menu, PadStart};

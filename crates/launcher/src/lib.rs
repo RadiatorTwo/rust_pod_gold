@@ -22,7 +22,6 @@ pub use look::{Look, Plain};
 
 use eframe::egui::{ComboBox, RichText, Sense, vec2};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use win32::Game;
 use win32::platform::options::Page;
@@ -277,9 +276,8 @@ Choose an image of the game's CD, or another renderer.")
                     if !program.is_file() {
                         return Err(format!("The game's program is missing: {}", program.display()));
                     }
-                    Command::new(&program)
-                        .arg(&exe)
-                        .spawn()
+                    // without our handles: the game would keep the OpenGL driver's until its end
+                    win32::spawn::start(&program, &[exe.as_os_str()])
                         .map_err(|e| format!("Cannot start {}: {e}", program.display()))?;
                     send(Msg::Launched);
                 } else {
@@ -528,7 +526,7 @@ fn open_folder(dir: &Path) -> std::io::Result<()> {
     } else {
         "xdg-open"
     };
-    Command::new(program).arg(dir).spawn().map(drop)
+    win32::spawn::start(Path::new(program), &[dir.as_os_str()])
 }
 
 impl eframe::App for App {
