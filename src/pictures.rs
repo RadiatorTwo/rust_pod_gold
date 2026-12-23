@@ -145,14 +145,17 @@ fn mix_rotation(a: &[i32; 9], b: &[i32; 9], t: f64) -> Option<[i32; 9]> {
 
 /// Draw (`f`) with everything at `alpha` / 256 of the way from the last logic frame to the
 /// newest (above 256: from the newest towards the logic's next, as the memory holds it), then
-/// everything put back.
-pub fn draw(alpha: Option<u32>, f: impl FnOnce()) {
+/// everything put back. Returns the first view's camera as drawn and how many movers were drawn
+/// as the memory has them (nothing to come from, or a jump), for `pace_log`.
+pub fn draw(alpha: Option<u32>, f: impl FnOnce()) -> ([i32; 3], u32) {
     let mut put = Vec::new();
+    let mut plain = 0;
     if let Some(alpha) = alpha {
         let t = alpha as f64 / 256.0;
         let h = HIST.lock().unwrap();
         for (&o, hist) in h.iter().flatten() {
             let (Some(prev), now) = (hist.prev, read(o)) else {
+                plain += 1;
                 continue;
             };
             // after the newest noted frame: towards the logic's next (`frames::alpha`)
@@ -164,11 +167,15 @@ pub fn draw(alpha: Option<u32>, f: impl FnOnce()) {
             if let Some(p) = mix(&a, &b, t) {
                 write(o, &p);
                 put.push((o, now));
+            } else {
+                plain += 1;
             }
         }
     }
+    let camera = std::array::from_fn(|k| mem().rd32(VIEWS.at() + 4 + 4 * k as u32) as i32);
     f();
     for (o, p) in put {
         write(o, &p);
     }
+    (camera, plain)
 }

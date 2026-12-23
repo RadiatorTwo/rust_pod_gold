@@ -69,9 +69,12 @@ fn frame_time_step(c: &mut Cpu) {
 /// in between: the last frame's renders again with everything between its places then and
 /// the frame's before (`sgl_list::picture`).
 fn race_step(c: &mut Cpu) -> u32 {
-    crate::frames::logic_step(|| {
-        sgl_list::picture(c);
-    })
+    crate::frames::logic_step(
+        || {
+            sgl_list::picture(c);
+        },
+        false,
+    )
 }
 
 /// The step outside a race: the time since the last frame, whole ms, the rest carried.

@@ -13,6 +13,7 @@ mod light;
 mod mixer;
 mod options;
 mod pad;
+mod pace_log;
 mod pictures;
 mod pvr;
 mod shadow;

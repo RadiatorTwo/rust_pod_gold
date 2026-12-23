@@ -132,12 +132,13 @@ pub fn race_step(c: &mut Cpu) -> u32 {
     // (called after the time step returned: esp is the race function's)
     let views = mem().rd8(c.r[ESP] + VIEWS_LOCAL) as u32;
     VIEWS.store(views, Ordering::Relaxed);
-    logic_step(|| picture(c))
+    logic_step(|| picture(c), true)
 }
 
 /// A race's next logic frame (both builds): `picture` draws a picture between frames while the
-/// frame is not due; returns the frame's time step in the game's units.
-pub fn logic_step(picture: impl FnMut()) -> u32 {
+/// frame is not due (`swaps_first`: it shows the one before first, `LogicClock::frame`); returns
+/// the frame's time step in the game's units.
+pub fn logic_step(picture: impl FnMut(), swaps_first: bool) -> u32 {
     let period = frame_limit::period(Duration::ZERO);
     let rate = rate(period);
     let logic = clock(rate);
@@ -147,12 +148,15 @@ pub fn logic_step(picture: impl FnMut()) -> u32 {
         logic.reset();
         crate::pictures::forget();
     }
-    let (n, _) = logic.frame(picture, &PACER, period);
+    let (n, _) = logic.frame(picture, &PACER, period, swaps_first);
     let prev = match last {
         Some((_, p, r)) if r == rate && n > p => p,
         // the first frame (n = 0) or a clock started anew: one frame
         _ => n.saturating_sub(1),
     };
+    if n > prev + 1 {
+        crate::pace_log::skip(prev, n);
+    }
     *LAST.lock().unwrap() = Some((Instant::now(), n, rate));
     FRAME.store(n, Ordering::Relaxed);
     let step = if n == 0 {
@@ -168,7 +172,7 @@ pub fn logic_step(picture: impl FnMut()) -> u32 {
 /// change only after the time step, so there is nothing past the newest frame to show.
 pub fn tween() -> Option<(u64, f32)> {
     let (_, _, rate) = racing()?;
-    let alpha = alpha(clock(rate))?.min(256);
+    let alpha = alpha(clock(rate), PACER.next_shown())?.min(256);
     Some((FRAME.load(Ordering::Relaxed), alpha as f32 / 256.0))
 }
 
@@ -202,9 +206,8 @@ fn picture(c: &mut Cpu) {
 /// (above 256, up to 512): the loop has worked out that frame's logic already (it takes the
 /// time step after the logic), so it shows the places between the newest noted and the
 /// memory's.
-fn alpha(logic: &LogicClock) -> Option<u32> {
+fn alpha(logic: &LogicClock, shown: Instant) -> Option<u32> {
     let (due, _) = logic.newest()?;
-    let shown = PACER.next_shown();
     let d = shown.saturating_duration_since(due).as_nanos() * 256 / logic.frame_time().as_nanos();
     Some(d.min(512) as u32)
 }
@@ -218,8 +221,14 @@ pub fn scene(c: &mut Cpu) {
     if !PICTURE.load(Ordering::Relaxed) {
         crate::pictures::noted(FRAME.load(Ordering::Relaxed));
     }
-    let alpha = alpha(clock(rate));
-    crate::pictures::draw(alpha, || call_original(c, SCENE.at()));
+    let shown = PACER.next_shown();
+    let alpha = alpha(clock(rate), shown);
+    let (camera, plain) = crate::pictures::draw(alpha, || call_original(c, SCENE.at()));
+    if crate::pace_log::on() {
+        let picture = PICTURE.load(Ordering::Relaxed);
+        let frame = FRAME.load(Ordering::Relaxed);
+        crate::pace_log::scene(shown, picture, frame, alpha, camera, plain);
+    }
 }
 
 /// The HUD over the picture before its swap, as the race's loop draws it (0x49dabf..0x49dbac:

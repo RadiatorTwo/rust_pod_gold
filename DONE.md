@@ -67,6 +67,14 @@ What is done, moved out of PLAN.md (2026-12-11). Open work and what was learned:
   picture longer than one. Measured in a race, before -> after: 480 Hz 453 -> 478 of 479, 240 Hz
   limited to 120: 101 -> 120, to 144: 143 (was rounded to 120). "Display pace" is gone from F10.
   Not measured: G-Sync/FreeSync (no grid: the swap or the clock paces), Linux (no blanks)
+- [x] judder above 90 fps, the second cause (issue #22, 2026-12-23): the logic frame's own
+  drawing swaps first like the pictures, so it was shown up to two periods after the frame was
+  due; above the logic's 90 a second that is more than a frame, with nothing newer in memory,
+  and it stood at the newest frame (120 fps: steps of 0.75, 0.41, 1.0 and 0.84 frame, every
+  fourth picture half the way). `LogicClock::frame` now counts the period in (`swaps_first`).
+  Measured with `RUSTPODGOLD_PACELOG=file` (`pace_log.rs`: the camera's way per picture),
+  pictures off the even way by more than 25%: 120 fps 27% -> 0, 90 fps 0.3% -> 0; with vsync
+  at 120 on 480 Hz: 0
 - [x] sub-pixel geometry (src/subpixel.rs, F10 Advanced "Sub-pixel geometry", on): the game
   projects to whole pixels (0x4db97c), the polygons wobbled; the exact places are noted at the
   projection and given to Glide's vertices with the same pixel and z (`GlideExt::vertex`). The

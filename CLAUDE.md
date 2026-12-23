@@ -38,7 +38,8 @@ boundaries (`data/functions.json`) and our notes by address (`data/symbols.txt`)
 - Switches (prefix `RUSTPODGOLD_`): `TRACE_API=1` every import call, `TRACE_MSG=1` window
   messages, `WATCH=1` where the game is every 2 s, `SHOT=file.png` screenshots,
   `INPUT="5000:click@320,240 8000:Enter"` scripted input, `RECORD=file.txt` records input,
-  `NO_VIDEO=1`, `WINDOW=1280x960`, `COUNT=file` calls per function, `BACKGROUND=1` (test runs:
+  `NO_VIDEO=1`, `WINDOW=1280x960`, `COUNT=file` calls per function, `PACELOG=file` the camera's way per picture in a race
+  (`pace_log.rs`: how evenly it moves), `BACKGROUND=1` (test runs:
   no start window, the window on the second monitor without taking the focus).
 - Savestates (build `--features cheats`): Shift+F5 saves a race, Shift+F9 loads it, by script
   `"23000:save"` / `"8000:load"` (same track, race started the same way). A visual bug that
