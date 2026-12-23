@@ -17,6 +17,11 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   also in recomp_kit. A guess until the reporter confirms: ask for the stop code or a file
   from `C:\Windows\Minidump` if it stays.
 
+- [ ] Pictures by the clock (vsync off) at a limit equal to the display's rate (120 on
+  120 Hz) do not look smooth (user 2026-12-23; the swaps are even, 8.33 ms apart): the
+  clock drifts against the display's refreshes. Not measured. An idea: the refreshes' grid
+  also without vsync when the limit is a whole number of them.
+
 - [ ] GPU geometry (spec docs/superpowers/specs/2026-12-11-gpu-meshes-design.md). Done
   2026-12-11, not yet checked by the user: `gpu_mesh.rs` hooks draw_mesh 0x4267f0 and its
   variants 0x4268f8, 0x4274d4 in the modes whose fill is 0x486ca4 (0, 3, 4, 10): the game's
@@ -83,6 +88,13 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   read-back (the HUD found another way), for 240 Hz.
 
 ## Learned
+
+- A pace must never be left to the driver (#22, 2026-12-23): with vsync and a picture each
+  refresh in fullscreen `Pacer::pace_on` did not wait, the driver held each swap back until
+  the one before was shown (8.1 ms at 120 Hz). After a pause it let them through (0.2 ms; 3
+  of 4 runs here at 120 Hz, never at 240) and the pictures came with the logic's frames, 2,
+  8, 11 and 11 ms apart. PACELOG did not show it (it writes the times planned): measure the
+  swaps' own times.
 
 - Linux, present thread (recomp_kit 9e41d9b, 2026-12-12): its context, first current without a
   surface, had GL_NONE as draw/read buffer and kept it once it got the window: it drew
