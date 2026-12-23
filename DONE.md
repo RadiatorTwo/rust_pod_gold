@@ -208,7 +208,7 @@ What is done, moved out of PLAN.md (2026-12-11). Open work and what was learned:
   Controls: Player 1 Pad, Player 2 Pad (Auto, None or a connected pad, for this run), Swap
   Pads, Steam Input Fix. Tested by script (the scripted pad drives); the split screen choice
   by unit test only
-- [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.8.1, v0.9.0, v0.9.1, v0.10.0, v0.10.1, v0.11.0, v0.11.1, v0.11.2
+- [x] release (tag `v*`): v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, v0.8.0, v0.8.1, v0.9.0, v0.9.1, v0.10.0, v0.10.1, v0.11.0, v0.11.1, v0.11.2, v0.11.3
 - [x] the yellow stripes on the ground ended in the distance on flat parts (Beltane after the
   start) and came back where the track rises: they are in the ground's texture, its outer 8
   texels on both sides. The mip filter (glide.rs `sample_mip`) kept its place away from the
