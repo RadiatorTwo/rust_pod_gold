@@ -622,7 +622,12 @@ pub struct GuestThread {
 impl GuestThread {
     fn wait_resumed(&self) {
         let mut n = lock(&self.suspend);
-        while *n > 0 {
+        while *n > 0 || self.killed() {
+            if self.killed() {
+                drop(n);
+                window::close_here();
+                kernel32::end_thread();
+            }
             n = self.cv.wait(n).unwrap_or_else(|e| e.into_inner());
         }
     }
@@ -641,11 +646,12 @@ impl GuestThread {
         was
     }
 
-    /// TerminateThread: the thread stops where a suspension would stop it and never goes on
-    /// (its host thread stays parked until the process ends).
+    /// TerminateThread: the thread ends where a suspension would stop it.
     pub fn terminate(&self) {
         if !self.killed.swap(true, Ordering::Relaxed) {
             self.suspend();
+            // suspended before: it waits already
+            self.cv.notify_all();
         }
     }
 
@@ -659,6 +665,25 @@ impl GuestThread {
         if self.killed() {
             self.wait_resumed();
         }
+    }
+
+    /// The calling thread sleeps for `d`, or ends as soon as TerminateThread asks for it.
+    pub fn sleep(&self, d: std::time::Duration) {
+        let until = std::time::Instant::now() + d;
+        let mut n = lock(&self.suspend);
+        while !self.killed() {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            n = self
+                .cv
+                .wait_timeout(n, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+        drop(n);
+        self.stop_if_killed();
     }
 
     /// ResumeThread: the count before; the thread goes on when it reaches 0.
@@ -700,6 +725,17 @@ pub fn guest_thread(id: u32) -> std::sync::Arc<GuestThread> {
             })
         })
         .clone()
+}
+
+/// The program ends: all guest threads but the calling one end as by TerminateThread.
+pub fn end_other_threads() {
+    let me = my_thread();
+    for t in lock(&GUEST_THREADS).values() {
+        if !std::sync::Arc::ptr_eq(t, &me) {
+            t.terminate();
+        }
+    }
+    kernel32::wake_waiting();
 }
 
 thread_local! {
@@ -1567,4 +1603,36 @@ pub fn load_string(base: u32, id: u32) -> Option<String> {
     }
     let units: Vec<u16> = (0..n).map(|k| m.rd16(at + 2 + 2 * k)).collect();
     Some(String::from_utf16_lossy(&units))
+}
+
+#[cfg(all(test, windows))]
+mod end_tests {
+    use std::os::windows::io::AsRawHandle;
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
+    use windows_sys::Win32::System::Threading::WaitForSingleObject;
+
+    /// TerminateThread ends a thread in a long Sleep at once, also one suspended before (POD's
+    /// game thread at the end: its OpenGL context stayed open, issue #14).
+    #[test]
+    fn terminate_ends_a_sleeping_thread() {
+        for suspended in [false, true] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let t = std::thread::spawn(move || {
+                let me = super::my_thread();
+                tx.send(me.clone()).unwrap();
+                me.sleep(Duration::from_secs(if suspended { 0 } else { 30 }));
+                std::thread::sleep(Duration::from_millis(100));
+                me.wait_resumed();
+            });
+            let guest = rx.recv().unwrap();
+            if suspended {
+                guest.suspend();
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            guest.terminate();
+            let r = unsafe { WaitForSingleObject(t.as_raw_handle() as _, 5000) };
+            assert_eq!(r, WAIT_OBJECT_0, "still there (suspended: {suspended})");
+        }
+    }
 }

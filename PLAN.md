@@ -7,15 +7,19 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
 
 - [ ] the whole game played through (finishing a race works)
 
-- [ ] Blue screen when the game ends, only when the launcher started it (#14; not seen
-  here, the reporter's stop code, graphics card and driver unknown). The one lasting
-  difference between the two starts: `std::process::Command` hands every inheritable handle
-  down (`bInheritHandles`), and the launcher's OpenGL driver has some (NVIDIA here: 6 events
-  and the shader cache's 2 files under `NVIDIA\GLCache`); the game held them until its own
-  end, long after the launcher's. 2026-12-23: the launcher starts the game with
-  `win32::spawn::start` (CreateProcessW, no handles handed down; test `hands_no_handle_down`),
-  also in recomp_kit. A guess until the reporter confirms: ask for the stop code or a file
-  from `C:\Windows\Minidump` if it stays.
+- [ ] Blue screen when the game ends (#14; not seen here). 2026-12-24, the reporter's dump:
+  also without the launcher, so the handles handed down (0.12.0) were not it. Stop code 0x119
+  with 0x3000, in `rust_pod_gold` ending: dxgkrnl `DestroyDxgProcess` -> `DestroyContext` ->
+  dxgmms2 `VidSchTerminateHwQueue` -> `VidSchiDecrementHwQueueReference`; Windows 10 19041
+  line, NVIDIA (nvlddmkm of 2026-11-21), hardware-accelerated GPU scheduling on. A fault of
+  Windows or the driver, met on our way out: `terminate` ended the process with the present
+  and the game thread's OpenGL still open. Measured with cdb (breakpoints on win32u's
+  `NtGdiDdDDICreate/DestroyContext`, `...HwQueue`, on ntdll's `NtTerminateProcess`): 9 GPU
+  contexts and 6 hardware queues made, none destroyed before the end. Now `window::close_gl`
+  has each thread finish and delete its context first, and the threads really end
+  (`kernel32::end_thread`): NVIDIA's driver destroys a deleted context's GPU side only when
+  its thread ends. All 9 are destroyed before the end. Until the reporter confirms, open; if
+  it stays: ask for a run with GPU scheduling off.
 
 - [ ] Pictures by the clock (vsync off) at a limit equal to the display's rate (120 on
   120 Hz) do not look smooth (user 2026-12-23; the swaps are even, 8.33 ms apart): the
