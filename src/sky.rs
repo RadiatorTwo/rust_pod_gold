@@ -11,6 +11,14 @@
 //! panorama) goes on to the horizon; any other fades to black over about 2 degrees below
 //! 10.5. The idea and the constants are open-pod's (docs/open-pod.md).
 //!
+//! `SkySoftHaze` (F10 Advanced, on by default): towards the horizon the sky of some tracks turns
+//! white (City, Pompeii...). The 3dfx build adds grey to the whole texture (its colour combine:
+//! texture * alpha + iterated colour, with alpha 255): clouds are cut off at white, their
+//! shades lost. The software build (WINPOD.EXE) blends towards white: its table [0x634dcc]
+//! holds, for the same light, texture * (1 - k / 256) + k (measured, rows 0xc0..0xdf, light >>
+//! 7). Here the combine's factor is 1 - iterated colour, which is that. A sky that darkens is
+//! the same in both.
+//!
 //! The band is drawn just before the sky's first polygon, with the Glide state the sky is
 //! drawn with: the sky then covers the band's top edge, which reaches a little above 10.5
 //! degrees (the game's edge is straight between its points, the band's another polyline).
@@ -25,6 +33,11 @@ use win32::platform::setting::Setting;
 
 /// The band below the game's sky (off: the original's edge at 10.5 degrees).
 pub static SKY_TO_HORIZON: Setting = Setting::new("SkyToHorizon", "SKY_TO_HORIZON", true);
+
+/// The sky's haze blended over it as the software build does (off: added, the 3dfx build's).
+pub static SOFT_HAZE: Setting = Setting::new("SkySoftHaze", "SKY_SOFT_HAZE", true);
+/// GR_COMBINE_FACTOR_ONE_MINUS_LOCAL: the texture times 1 - the iterated colour.
+const ONE_MINUS_LOCAL: u32 = 9;
 
 /// Where 0x48d774 calls `subpixel::SCALE_VECTOR` with its axes, focal lengths and centre set
 /// (its return address): the frame is noted there.
@@ -159,7 +172,21 @@ pub fn frame_set(frame: u32) {
 pub fn sky(c: &mut Cpu) {
     *FRAME.lock().unwrap() = None;
     DOME_DRAWN.store(false, Ordering::Relaxed);
+    let soft = SOFT_HAZE.get() && mem().rd8(WHITEN.at()) != 0;
+    // everything drawn in here (the game's polygons, the band, the dome) has the grey as its
+    // iterated colour
+    let factor = if soft { glide::set_color_factor(ONE_MINUS_LOCAL) } else { None };
+    // one picture over all of it: no steps along the polygons' edges or the picture's repeats
+    glide::set_texture_use(if mem().rd8(SKY_TYPE.at()) & CENTRED != 0 {
+        glide::TextureUse::Whole
+    } else {
+        glide::TextureUse::Repeated
+    });
     crate::upright::sky(c);
+    glide::set_texture_use(glide::TextureUse::Own);
+    if let Some(f) = factor {
+        glide::set_color_factor(f);
+    }
     *FRAME.lock().unwrap() = None;
     DOME_DRAWN.store(false, Ordering::Relaxed);
 }
@@ -207,6 +234,16 @@ fn light(depth: i32, hi: i32) -> i32 {
 /// 0x49b088's tint step for a light: 0..=248.
 fn tint(light: i32) -> u32 {
     ((light & 0x7f80).wrapping_sub(0x6000) as u32 >> 4) & 0xff
+}
+
+/// A colour of the sky's texture (0..1) with the tint step `k` (0..=248), 0..=255: darkened, or
+/// whitened (`soft`: blended towards white, else grey added).
+fn tinted(c: f32, k: f32, whiten: bool, soft: bool) -> f32 {
+    match (whiten, soft) {
+        (false, _) => c * (255.0 - k),
+        (true, true) => c * (255.0 - k) + k,
+        (true, false) => (c * 255.0 + k).min(255.0),
+    }
 }
 
 /// Glide's x (or y) of the game's screen: pixel 0's and the step per pixel (the tables are
@@ -415,13 +452,7 @@ fn draw_band(f: &Frame, band: bool, dome: bool) {
     }
     // its average colour, tinted the same way, more and more towards the horizon
     if let Some(avg) = glide::texture_average() {
-        let c = avg.map(|c| {
-            if whiten {
-                (c * 255.0 + k).min(255.0)
-            } else {
-                c * (255.0 - k)
-            }
-        });
+        let c = avg.map(|c| tinted(c, k, whiten, SOFT_HAZE.get()));
         build(&mut verts, &band_quads, &|i| {
             [c[0], c[1], c[2], 255.0 * average_share(points[i].sin)]
         });
@@ -430,5 +461,38 @@ fn draw_band(f: &Frame, band: bool, dome: bool) {
     if !haze {
         build(&mut verts, &band_quads, &|i| [0.0, 0.0, 0.0, 255.0 * fade(points[i].sin)]);
         glide::draw_3d_blended(&projection, &verts);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tinted;
+
+    /// WINPOD.EXE's shade table [0x634dcc] in a race at City: the line fitted through each row
+    /// (tint step, factor of the texture, white added), its colours 5 bits each.
+    const SOFTWARE: [(f32, f32, f32); 5] = [
+        (0.0, 1.0, 0.0),
+        (64.0, 0.779, 58.7),
+        (128.0, 0.519, 124.6),
+        (192.0, 0.261, 190.3),
+        (248.0, 0.033, 247.7),
+    ];
+
+    #[test]
+    fn soft_haze_is_the_software_builds() {
+        for (k, factor, white) in SOFTWARE {
+            for c in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let (ours, theirs) = (tinted(c, k, true, true), c * 255.0 * factor + white);
+                assert!((ours - theirs).abs() < 8.0, "k {k}, texture {c}: {ours}, not {theirs}");
+            }
+        }
+    }
+
+    #[test]
+    fn soft_haze_keeps_the_shades() {
+        // two bright shades of a cloud: added grey makes both white
+        let (a, b) = (0.7, 0.9);
+        assert_eq!(tinted(a, 128.0, true, false), tinted(b, 128.0, true, false));
+        assert!(tinted(b, 128.0, true, true) - tinted(a, 128.0, true, true) > 20.0);
     }
 }

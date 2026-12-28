@@ -71,6 +71,12 @@ pub fn pages() -> Vec<Page> {
                     |on| crate::sky::SKY_TO_HORIZON.set(on),
                 ),
                 Row::on_off(
+                    "Soft sky haze",
+                    "The sky's haze blended over the clouds, as in the game's software version. Off: the 3dfx version's (added, bright clouds plain white)",
+                    || crate::sky::SOFT_HAZE.get(),
+                    |on| crate::sky::SOFT_HAZE.set(on),
+                ),
+                Row::on_off(
                     "Draw distance",
                     "The whole track drawn far ahead. Off: the original's (scenery pops in, gaps)",
                     || crate::view::DRAW_DISTANCE.get(),

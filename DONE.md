@@ -122,6 +122,24 @@ What is done, moved out of PLAN.md (2026-12-11). Open work and what was learned:
   Burrow; a centred sky by its light without the clamp): on to the horizon. Else it fades to
   black over 2 degrees below 10.5 (Roc: the red sky goes on softly). The blended passes keep
   the game's depth test (with ALWAYS they covered the walls)
+- [x] soft sky haze (#24, 2026-12-28; src/sky.rs `SOFT_HAZE`, F10 Advanced "Soft sky haze", on):
+  where the sky whitens towards the horizon (Pompeii, City, Burrow) the 3dfx build adds grey k
+  to the whole texture, bright clouds are cut off at white. Compared with the software build
+  (WINPOD.EXE, run with this port's runtime): the same light, but its shade table blends
+  towards white, texture * (1 - k / 256) + k. Now the colour combine's factor is
+  ONE_MINUS_LOCAL while the sky is drawn (`glide::set_color_factor`), which is that formula.
+  Pompeii: white pixels above the hills 58..77 % -> 0. A darkening sky (HQ) was the same in
+  both builds. City's sky stays white low down: its 3dfx panorama texture has a white sky
+  painted in, opaque
+  Seen mainly on Pompeii and City; Beltane, Canyon, DownTown and VeitLand look alike at the
+  start, HQ, Roc, Nuke, Bank, Plant21 and Alderon do not whiten
+- [x] tile edges across the sky (2026-12-28, came to light with the soft haze, which no longer
+  hides them in white): the mipmap filter (`sample_mip`) kept every primitive half a texel
+  inside its texture's repeat and inside its own rectangle, a hard step along both where a
+  128 texel sky fills the screen. The shader now mixes across a repeat as the bilinear filter
+  does (every repeated texture), and the sky's primitives read the whole texture
+  (`glide::set_texture_use`: `Repeated`, a centred picture `Whole`). Both skies, the game's
+  polygons and the GPU's dome
 - [x] field of view (src/wide.rs, F10 Advanced "Field of view": Original, 110..70 degrees
   across at 4:3, default 90): POD projects with a focal length of 192 pixels for 640x480,
   ~118 degrees across, ~100 up and down, its chase camera looking ~25 degrees down. The

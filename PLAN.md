@@ -86,12 +86,25 @@ learned here. Framework in `crates/`: copied from recomp_kit c86f16a 2026-11-28.
   for 150 ms each race frame (`dinput::rumble_for`, also in recomp_kit): a pause stops it. Checked by script (PAD_LOG=1: the jolts at a wall); open: felt by the
   user on a real pad; the surface (grass, gravel) and the wheels off the ground not known yet.
 
+- The track's own brightening bands (light 0x1000.., 0x3000.., 0x5000..: grey 0..127 added,
+  0x486ca4, `gpu_mesh::band`) differ from the software build too: its table blends towards
+  white there (light 0x3000..0x3fff: texture * (1 - t) + 255 t). Only the sky is changed
+  (#24); whether the track should be: ask the user.
 - Ideas from open-pod (docs/open-pod.md): the panorama's top and bottom fading out, lines at
   sprite edges with anti-aliasing.
 - PowerVR build: split screen with two pads, the car reset. A frame's own picture without the
   read-back (the HUD found another way), for 240 Hz.
 
 ## Learned
+
+- The software build as a reference without any GPU (#24): WINPOD.EXE from the CD (Watcom, no
+  MMX, 16 bit 555) runs with this runtime up to a race, with no hooks (a `Version` of its own,
+  the `pvr()` way) and about 340 more entries for the function discovery (`mov reg, imm` of
+  code addresses that follow a `ret` or padding). It hangs in the menus now and then (not
+  looked into). Its shade table: [0x634dcc], 256 rows (light >> 7) of 256 colours, u32 with
+  the 555 word twice; the sky's spans 0x4d6900, its polygons 0x494ee8, drawn by 0x4950d4; the
+  sky 0x48c8f4 is the 3dfx build's 0x48d774. The track chosen last is kept for the next start,
+  in either build.
 
 - A pace must never be left to the driver (#22, 2026-12-23): with vsync and a picture each
   refresh in fullscreen `Pacer::pace_on` did not wait, the driver held each swap back until

@@ -57,6 +57,31 @@ struct State {
     color_mask: (bool, bool),
 }
 
+/// What part of its texture a primitive's filter may read (`set_texture_use`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TextureUse {
+    /// Its own rectangle: a texture page holds several pictures.
+    Own,
+    /// All of it: one picture over many primitives.
+    Whole,
+    /// All of it, on over its edges: a picture repeated over many primitives.
+    Repeated,
+}
+
+impl TextureUse {
+    /// The rectangle (s0 t0 s1 t1, texels) the filter of a primitive with the rectangle `b`
+    /// may read, of a texture of `size`. One that leaves the texture repeats.
+    fn rect(self, b: [f32; 4], size: Option<(u32, u32)>) -> [f32; 4] {
+        match (self, size) {
+            (TextureUse::Whole, Some((w, h))) => {
+                [b[0].min(0.0), b[1].min(0.0), b[2].max(w as f32), b[3].max(h as f32)]
+            }
+            (TextureUse::Repeated, Some(_)) => [-1e9, -1e9, 1e9, 1e9],
+            _ => b,
+        }
+    }
+}
+
 /// What grGlideGetState saves: everything drawing depends on.
 #[derive(Clone, Copy)]
 struct Saved {
@@ -312,6 +337,8 @@ struct Glide {
     tex: Option<u32>,
     /// grTexCombine's alpha function is ZERO: the texture's alpha reads 0 (Recoil)
     tex_alpha_zero: bool,
+    /// what part of the texture a primitive reads (`set_texture_use`)
+    texture_use: TextureUse,
     /// the alpha test: function (GR_CMP_*, 7 always) and reference value. A vertex attribute
     /// too: games change it between almost all primitives (Nuclear Strike: one draw each, the
     /// driver's draw calls ~10% of its game thread as uniforms)
@@ -719,6 +746,9 @@ vec4 texel(ivec2 p) {
 // level the GPU takes (with anisotropy the finer one of the footprint's short side) and the
 // line of samples along its long side. A margin from the long side alone took a ground seen
 // flat away from its texture's edge, and the yellow stripes there (POD) vanished.
+// Where the texture repeats, the place kept away on one side and its counterpart on the other
+// are mixed over that margin (half and half on the edge): what the bilinear filter does across
+// a repeat. The margin alone left a hard step there, a tile's edge across the sky's clouds.
 vec4 sample_mip(out float cover) {
     vec2 size = vec2(textureSize(tex, 0).xy);
     vec2 dx = dFdx(st), dy = dFdy(st);
@@ -759,10 +789,21 @@ vec4 sample_mip(out float cover) {
         vec2 o = q + long_v * ((float(i) + 0.5) / float(taps) - 0.5);
         if (wrap.x) o.x = mod(o.x, ts.x);
         if (wrap.y) o.y = mod(o.y, ts.y);
-        vec3 uv = vec3(clamp(o, lo + m, hi - m) / size, float(layer));
-        c += textureGrad(tex, uv, dx / size, dy / size);
-        a += textureGrad(tex_a, uv, dx / size, dy / size);
-        if (hd_layer >= 0) hd += textureGrad(tex_hd, vec3(uv.xy, float(hd_layer)), dx / size, dy / size);
+        vec2 near = clamp(o, lo + m, hi - m);
+        // the other side of the repeat and its share
+        vec2 over = lo + hi - near;
+        vec2 share = 0.5 - 0.5 * clamp(min(o - lo, hi - o) / m, 0.0, 1.0);
+        if (!wrap.x) share.x = 0.0;
+        if (!wrap.y) share.y = 0.0;
+        for (int k = 0; k < 4; k++) {
+            bvec2 far = bvec2((k & 1) != 0, (k & 2) != 0);
+            float w = (far.x ? share.x : 1.0 - share.x) * (far.y ? share.y : 1.0 - share.y);
+            if (w <= 0.0) continue;
+            vec3 uv = vec3(vec2(far.x ? over.x : near.x, far.y ? over.y : near.y) / size, float(layer));
+            c += w * textureGrad(tex, uv, dx / size, dy / size);
+            a += w * textureGrad(tex_a, uv, dx / size, dy / size);
+            if (hd_layer >= 0) hd += w * textureGrad(tex_hd, vec3(uv.xy, float(hd_layer)), dx / size, dy / size);
+        }
     }
     c /= float(taps);
     a /= float(taps);
@@ -1475,6 +1516,7 @@ impl Glide {
                 constant: 0xffff_ffff,
                 tex: None,
                 tex_alpha_zero: false,
+                texture_use: TextureUse::Own,
                 alpha_test: (7, 0),
                 uniforms: Uniforms::new(gl, prog),
                 state: State {
@@ -2194,6 +2236,7 @@ impl Glide {
             tex.map_or(0, |t| t.w | t.h << 10) | self.alpha_test.0 << 20 | self.alpha_test.1 << 24,
         ];
         let k = tex.map_or(1.0, |t| t.w.max(t.h) as f32 / 256.0);
+        let size = tex.map(|t| (t.w, t.h));
         let words = |lit: u32| {
             let m = [mode[0], mode[1], mode[2] | lit, mode[3]];
             [konst[0], konst[1], konst[2], konst[3], m[0], m[1], m[2], m[3]]
@@ -2215,7 +2258,7 @@ impl Glide {
                 let (s, tt) = (v.st[0] * k, v.st[1] * k);
                 b = [b[0].min(s), b[1].min(tt), b[2].max(s), b[3].max(tt)];
             }
-            let b = b.map(f32::to_bits);
+            let b = self.texture_use.rect(b, size).map(f32::to_bits);
             for v in t {
                 let f = f32::to_bits;
                 let draw = if v.lit { lit_draw } else { plain };
@@ -2282,6 +2325,7 @@ impl Glide {
         // x y z r g b ooz a oow, then tmu 0: sow tow oow. Glide's s and t go 0..256 over the
         // texture's longer side whatever its size: in texels times its size / 256
         let k = tex.map_or(1.0, |t| t.w.max(t.h) as f32 / 256.0);
+        let size = tex.map(|t| (t.w, t.h));
         let sow = |v: u32| {
             (
                 f32::from_bits(m.rd32(v + 0x24)) * k,
@@ -2306,7 +2350,7 @@ impl Glide {
             let (s, t) = st(v);
             b = [b[0].min(s), b[1].min(t), b[2].max(s), b[3].max(t)];
         }
-        let b = b.map(f32::to_bits);
+        let b = self.texture_use.rect(b, size).map(f32::to_bits);
         // with the origin at the lower left, y counts up from the bottom
         let flip = self.lower_left.then_some(self.space.1 as f32);
         let ext = crate::game::game().glide();
@@ -3544,6 +3588,19 @@ fn blended(draw: impl FnOnce(&mut Glide, &glow::Context)) {
     });
 }
 
+/// What part of its texture each primitive's filter may read from now on. With `Own` (the
+/// default) neighbours that share one picture each stop half a texel before their edge, a step
+/// along it where the picture is much enlarged (a sky).
+pub fn set_texture_use(texture_use: TextureUse) {
+    with(|g, _| g.texture_use = texture_use);
+}
+
+/// Another factor (GR_COMBINE_FACTOR_*) for the colour combine unit the game set; the one it
+/// had, to put back.
+pub fn set_color_factor(factor: u32) -> Option<u32> {
+    with(|g, _| std::mem::replace(&mut g.cc[1], factor))
+}
+
 /// The average colour (rgb 0..1) of the texture drawn with now (grTexSource), of its top
 /// level as last downloaded; keyed texels left out.
 pub fn texture_average() -> Option<[f32; 3]> {
@@ -4130,6 +4187,18 @@ mod tests {
         // the last entry still shared when full
         assert_eq!(push_words(&mut t, [2; 8], 2), Some(1));
         assert_eq!(t.len(), 2);
+    }
+
+    #[test]
+    fn texture_use_widens_the_rectangle() {
+        use super::TextureUse;
+        let (b, size) = ([10.0, 20.0, 60.0, 128.0], Some((128, 64)));
+        assert_eq!(TextureUse::Own.rect(b, size), b);
+        assert_eq!(TextureUse::Whole.rect(b, size), [0.0, 0.0, 128.0, 128.0]);
+        // leaves the texture on every side: the shader wraps
+        let r = TextureUse::Repeated.rect(b, size);
+        assert!(r[0] < 0.0 && r[1] < 0.0 && r[2] > 128.0 && r[3] > 64.0);
+        assert_eq!(TextureUse::Repeated.rect(b, None), b);
     }
 
     #[test]
